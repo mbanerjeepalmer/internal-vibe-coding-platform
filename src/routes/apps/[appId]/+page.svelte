@@ -5,6 +5,7 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
+	import { renderMarkdown } from '$lib/markdown';
 	import type { PageData } from './$types';
 
 	let { data }: { data: PageData } = $props();
@@ -493,8 +494,8 @@
 					</ChatMessage>
 				{:else if !ready}
 					<p class="text-shimmer text-sm text-slate-400">Starting sandbox…</p>
-				{:else}
-					<ChatMessage role="agent">Hi! I'm running for real via opencode. Ask me anything.</ChatMessage>
+				{:else if session.items.length === 0}
+					<p class="text-sm text-slate-400">Ask for something to get started.</p>
 				{/if}
 
 				{#each session.items as item (item.id)}
@@ -503,7 +504,7 @@
 					{:else if item.kind === 'agent-text'}
 						<ChatMessage role="agent">
 							{#if item.done}
-								{item.text}
+								{@html renderMarkdown(item.text)}
 							{:else}
 								<span class="text-shimmer">Thinking…</span>
 							{/if}
