@@ -96,7 +96,20 @@ const WRANGLER_VERSION = '4.127.1';
 // OPENCODE_VERSION means rebuilding the snapshot before this takes effect;
 // until then `ensureOpencodeInstalled` below is the fallback for a sandbox
 // that came from an older/default snapshot without it.
-const DAYTONA_SNAPSHOT = `vibe-kitchen-opencode-${OPENCODE_VERSION}`;
+//
+// The `-cpu4-mem8gb` suffix is load-bearing, not decorative: a
+// snapshot-based sandbox's CPU/memory come from the snapshot itself
+// (`CreateSandboxFromSnapshotParams` has no `resources` field to override
+// it at `daytona.create` time — only `CreateSandboxFromImageParams` does),
+// and the previous unsuffixed snapshot carried Daytona's default
+// allocation. Reproduced live: under the load of opencode's own server
+// plus whatever the agent's bash tool spawns on top of it (a dev server,
+// `npm install`, local D1/miniflare), opencode went unresponsive — 502 to
+// itself — and needed a full sandbox destroy/recreate, on more than one
+// otherwise-unremarkable build. Encoding the resources in the name means a
+// sandbox can never silently end up running against the under-resourced
+// snapshot just because someone forgot a step.
+const DAYTONA_SNAPSHOT = `vibe-kitchen-opencode-${OPENCODE_VERSION}-cpu4-mem8gb`;
 
 // Daytona sandboxes sit behind a domain-allowlisting egress proxy (an HTTPS
 // request to a non-listed domain gets a mid-handshake connection reset, which
@@ -624,6 +637,17 @@ class DaytonaSandboxProvider implements SandboxProvider {
 			break;
 		}
 		if (!daytonaSandbox) {
+			// NOTE: CPU/memory for a snapshot-based sandbox come from the
+			// snapshot itself (`CreateSandboxFromSnapshotParams` has no
+			// `resources` field — that only exists on the image-based creation
+			// path), so they can't be raised here. Reproduced live: under load
+			// from the agent's own bash tool calls (dev server, `npm install`,
+			// local D1/miniflare) running alongside opencode's own HTTP server,
+			// opencode went unresponsive (502 to itself) and needed a full
+			// destroy/recreate, on more than one otherwise-unremarkable build —
+			// consistent with the snapshot's baked-in resources being too small
+			// for this workload. Fixing that requires resizing/recreating
+			// `DAYTONA_SNAPSHOT` via the Daytona CLI/dashboard, not this file.
 			daytonaSandbox = await daytona.create(
 				{ snapshot: DAYTONA_SNAPSHOT, labels: label, domainAllowList: DOMAIN_ALLOW_LIST },
 				{ timeout: 90 }

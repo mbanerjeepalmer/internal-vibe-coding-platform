@@ -12,10 +12,11 @@
 
 import { Daytona, Image } from '@daytona/sdk';
 
-// Keep in sync with OPENCODE_VERSION in src/lib/server/opencode/sandbox.ts —
-// bumping either one means rebuilding the snapshot before it takes effect.
+// Keep in sync with OPENCODE_VERSION and DAYTONA_SNAPSHOT in
+// src/lib/server/opencode/sandbox.ts — bumping any of these means
+// rebuilding the snapshot before it takes effect.
 const OPENCODE_VERSION = '1.18.25';
-export const SNAPSHOT_NAME = `vibe-kitchen-opencode-${OPENCODE_VERSION}`;
+export const SNAPSHOT_NAME = `vibe-kitchen-opencode-${OPENCODE_VERSION}-cpu4-mem8gb`;
 
 async function main() {
 	const apiKey = process.env.DAYTONA_API_KEY;
@@ -28,8 +29,17 @@ async function main() {
 			`npm install opencode-ai@${OPENCODE_VERSION}`
 	);
 
+	// The sandbox opencode's own server runs in also carries whatever the
+	// agent's bash tool spawns on top of it — a dev server, `npm install`,
+	// local D1/miniflare — all concurrently. Reproduced live against the
+	// previous unsized snapshot (Daytona's default allocation): under that
+	// load, opencode's own HTTP server went unresponsive (502 to itself)
+	// and the sandbox needed a full destroy/recreate to recover.
 	console.log(`Building snapshot "${SNAPSHOT_NAME}"...`);
-	await daytona.snapshot.create({ name: SNAPSHOT_NAME, image }, { onLogs: console.log });
+	await daytona.snapshot.create(
+		{ name: SNAPSHOT_NAME, image, resources: { cpu: 4, memory: 8 } },
+		{ onLogs: console.log }
+	);
 	console.log(`Snapshot "${SNAPSHOT_NAME}" ready.`);
 }
 
