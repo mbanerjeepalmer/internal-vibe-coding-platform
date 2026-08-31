@@ -64,7 +64,9 @@ export class OpencodeSession {
 	private lastSeq = 0;
 	private eventSource: EventSource | null = null;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-	private permissionPollTimer: ReturnType<typeof setInterval> | null = null;
+	private permissionPollTimer: ReturnType<typeof setTimeout> | null = null;
+	private permissionPollInFlight = false;
+	private permissionPollFailures = 0;
 
 	constructor(private projectId: string) {}
 
@@ -101,7 +103,12 @@ export class OpencodeSession {
 
 		// opencode doesn't durably-event permission requests, so we poll for
 		// them — see the note in the server-side permission route.
-		this.permissionPollTimer = setInterval(() => this.pollPermissions(), 1500);
+		this.schedulePermissionPoll(1500);
+	}
+
+	private schedulePermissionPoll(delayMs: number) {
+		if (this.destroyed) return;
+		this.permissionPollTimer = setTimeout(() => this.pollPermissions(), delayMs);
 	}
 
 	private async fetchWithRetry(url: string, init?: RequestInit, maxAttempts = 8) {
@@ -120,16 +127,30 @@ export class OpencodeSession {
 	}
 
 	private async pollPermissions() {
-		if (!this.sessionId || this.destroyed) return;
+		if (!this.sessionId || this.destroyed || this.permissionPollInFlight) return;
+		this.permissionPollInFlight = true;
+		let ok = false;
 		try {
 			const res = await fetch(
 				`/api/kitchen/${this.projectId}/session/${this.sessionId}/permission`
 			);
-			const { permissions } = (await res.json()) as { permissions: PermissionRequest[] };
-			this.pendingPermissions = permissions;
+			if (res.ok) {
+				const { permissions } = (await res.json()) as { permissions: PermissionRequest[] };
+				this.pendingPermissions = permissions;
+				ok = true;
+			}
 		} catch {
-			// Transient — next poll will retry.
+			// Transient — next poll will retry, with backoff below.
+		} finally {
+			this.permissionPollInFlight = false;
 		}
+		// A busy/recovering sandbox is exactly when hammering it with a fixed
+		// 1.5s-interval poll is most harmful — it competes with whatever's
+		// actually taking the sandbox's attention and can prevent it from ever
+		// catching up. Back off on failure, capped at 15s; reset on success.
+		this.permissionPollFailures = ok ? 0 : this.permissionPollFailures + 1;
+		const delay = ok ? 1500 : Math.min(1500 * 2 ** this.permissionPollFailures, 15000);
+		this.schedulePermissionPoll(delay);
 	}
 
 	async replyPermission(requestId: string, reply: 'once' | 'always' | 'reject') {
@@ -241,7 +262,7 @@ export class OpencodeSession {
 	dispose() {
 		this.eventSource?.close();
 		if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-		if (this.permissionPollTimer) clearInterval(this.permissionPollTimer);
+		if (this.permissionPollTimer) clearTimeout(this.permissionPollTimer);
 	}
 
 	private upsert(item: TimelineItem) {
