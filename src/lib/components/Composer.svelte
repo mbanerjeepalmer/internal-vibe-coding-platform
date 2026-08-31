@@ -14,7 +14,8 @@
 		attachTestId = 'attach-file',
 		agentLabel = 'Build',
 		onSubmit,
-		onAttach
+		onAttach,
+		onStop
 	}: {
 		value?: string;
 		placeholder?: string;
@@ -29,10 +30,15 @@
 		agentLabel?: string;
 		onSubmit?: (text: string) => void;
 		onAttach?: () => void;
+		onStop?: () => void;
 	} = $props();
 
 	function submit() {
-		if (disabled || busy) return;
+		if (busy) {
+			onStop?.();
+			return;
+		}
+		if (disabled) return;
 		if (!value.trim() && !attachChip) return;
 		onSubmit?.(value);
 	}
@@ -121,7 +127,7 @@
 				type="button"
 				data-testid={submitTestId}
 				onclick={submit}
-				disabled={disabled || busy}
+				disabled={busy ? false : disabled}
 				aria-label={busy ? 'Stop' : 'Send'}
 				class="flex h-8 w-8 items-center justify-center rounded-full text-white transition-colors disabled:cursor-not-allowed disabled:bg-slate-300 {busy
 					? 'bg-slate-700'

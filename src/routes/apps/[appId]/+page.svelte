@@ -628,6 +628,7 @@
 					busy={session.busy}
 					placeholder="Ask opencode to do something"
 					onSubmit={submit}
+					onStop={() => session.interrupt()}
 				/>
 			</div>
 		</section>

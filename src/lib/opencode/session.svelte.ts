@@ -248,6 +248,17 @@ export class OpencodeSession {
 		}
 	}
 
+	async interrupt() {
+		if (!this.sessionId) return;
+		await fetch(`/api/kitchen/${this.projectId}/session/${this.sessionId}/interrupt`, {
+			method: 'POST'
+		});
+		// opencode's own step-ended event follows the interrupt, but flip this
+		// immediately so the Stop button doesn't sit there looking clickable
+		// during the round-trip.
+		this.busy = false;
+	}
+
 	async setModel(model: ModelSummary) {
 		this.model = model;
 		if (!this.sessionId) return;
