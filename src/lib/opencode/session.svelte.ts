@@ -64,6 +64,7 @@ export class OpencodeSession {
 	private lastSeq = 0;
 	private eventSource: EventSource | null = null;
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+	private reconnectFailures = 0;
 	private permissionPollTimer: ReturnType<typeof setTimeout> | null = null;
 	private permissionPollInFlight = false;
 	private permissionPollFailures = 0;
@@ -210,7 +211,10 @@ export class OpencodeSession {
 		}`;
 		const es = new EventSource(url);
 		this.eventSource = es;
-		es.onopen = () => (this.connected = true);
+		es.onopen = () => {
+			this.connected = true;
+			this.reconnectFailures = 0;
+		};
 		es.onmessage = (evt) => {
 			try {
 				this.apply(JSON.parse(evt.data) as SessionEvent);
@@ -222,7 +226,12 @@ export class OpencodeSession {
 			this.connected = false;
 			es.close();
 			if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
-			this.reconnectTimer = setTimeout(() => this.connect(), 1500);
+			// Same reasoning as pollPermissions' backoff: a busy/recovering
+			// sandbox is exactly when reconnecting every 1.5s flat is most
+			// harmful, so back off (capped at 15s) on each consecutive failure.
+			this.reconnectFailures += 1;
+			const delay = Math.min(1500 * 2 ** (this.reconnectFailures - 1), 15000);
+			this.reconnectTimer = setTimeout(() => this.connect(), delay);
 		};
 	}
 
