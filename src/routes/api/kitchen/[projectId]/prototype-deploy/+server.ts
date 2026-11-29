@@ -1,8 +1,8 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { requireAppAccess } from '$lib/server/authz';
-import { prepareStaticAssets } from '$lib/server/trusted-worker-assets';
-import { prototypeD1ForApp, prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '$lib/server/trusted-worker-upload';
+import { stagePrototypeArtifact } from '$lib/server/prototype-artifact-stage';
+import { prototypeD1ForApp, prototypeDeploymentAccess, uploadPrototypeWorker } from '$lib/server/trusted-worker-upload';
 
 /**
  * Experimental, prebuilt-module deployment. This endpoint does not build source
@@ -45,14 +45,9 @@ export const POST: RequestHandler = async (event) => {
 	} catch {
 		return json({ success: false, message: 'Send a JSON object containing moduleSource.' }, { status: 400 });
 	}
-	let artifact;
+	let staged;
 	try {
-		if (input && typeof input === 'object' && 'moduleSource' in input && typeof input.moduleSource === 'string') {
-			artifact = validateWorkerArtifact({ entrypoint: 'worker.js', modules: { 'worker.js': input.moduleSource } });
-		} else {
-			artifact = validateWorkerArtifact(input);
-		}
-		if (input && typeof input === 'object' && 'assets' in input) await prepareStaticAssets(input.assets);
+		staged = await stagePrototypeArtifact(input);
 	} catch {
 		return json({ success: false, message: 'Invalid Worker artifact or assets.' }, { status: 400 });
 	}
@@ -70,8 +65,8 @@ export const POST: RequestHandler = async (event) => {
 		return json({ success: false, message: 'Prototype database configuration is invalid.' }, { status: 503 });
 	}
 	try {
-		await uploadPrototypeWorker(app.id, artifact, { accountId, apiToken }, fetch, input && typeof input === 'object' && 'assets' in input ? input.assets : undefined, trustedD1);
-		return json({ success: true, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. Only administrator-assigned prototype databases can be bound; migrations and a public URL are not configured by this endpoint.' });
+		await uploadPrototypeWorker(app.id, staged.artifact, { accountId, apiToken }, fetch, staged.assets, trustedD1);
+		return json({ success: true, sha256: staged.sha256, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. Only administrator-assigned prototype databases can be bound; migrations and a public URL are not configured by this endpoint.' });
 	} catch {
 		// Never surface provider messages or credential material to the browser.
 		return json({ success: false, message: 'Prototype upload failed. Check the module and Cloudflare deployment configuration.' }, { status: 502 });
