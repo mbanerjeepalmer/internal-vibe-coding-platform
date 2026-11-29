@@ -16,6 +16,17 @@
 	let newBranch = $state('');
 	let createdBranch = $state('');
 	let pullRequest = $state<{ url: string; number: number } | null>(null);
+	let workspace = $state<{repository:string;branch:string;remoteChanged:boolean;changes:Array<{path:string;kind:string}>} | null>(null);
+	async function inspectWorkspace() {
+		busy = true; message = ''; workspace = null;
+		try {
+			const response = await fetch(`/api/kitchen/${appId}/github/workspace`);
+			const result = await response.json() as {message?:string;repository:string;branch:string;remoteChanged:boolean;changes:Array<{path:string;kind:string}>};
+			if (!response.ok) throw new Error(result.message ?? 'Could not compare the workspace.');
+			workspace = result;
+		} catch (error) { message = error instanceof Error ? error.message : 'Could not compare the workspace.'; }
+		finally { busy = false; }
+	}
 	async function createBranch() {
 		busy = true; message = ''; createdBranch = '';
 		try {
@@ -73,6 +84,13 @@
 	<p class="font-medium">GitHub connection</p>
 	<p>Add a fine-grained GitHub token as the Kitchen secret <strong>GITHUB_TOKEN</strong>, with coding agent access turned off. Grant only the repositories and read permissions needed.</p>
 	<button type="button" onclick={() => load()} disabled={busy} class="rounded border px-2 py-1 disabled:opacity-50">Browse repositories</button>
+	<button type="button" onclick={inspectWorkspace} disabled={busy} class="rounded border px-2 py-1 disabled:opacity-50">Compare imported workspace</button>
+	{#if workspace}
+		<p>{workspace.repository} · {workspace.branch}</p>
+		{#if workspace.remoteChanged}<p class="text-amber-700">The remote branch has changed since import. Review it before publishing.</p>{/if}
+		{#if workspace.changes.length}<ul>{#each workspace.changes as change}<li>{change.kind}: {change.path}</li>{/each}</ul>{:else}<p>No source changes detected.</p>{/if}
+		<p>This comparison excludes generated files and does not push changes.</p>
+	{/if}
 	{#if repositories}
 		<label class="block">Repository
 			<select class="w-full rounded border p-1" bind:value={selected} disabled={busy} onchange={() => { branches = null; branch = ''; pullRequest = null; targetBranch = repositories?.find((repo) => repo.fullName === selected)?.defaultBranch ?? ''; if (selected) load(selected); }}>
