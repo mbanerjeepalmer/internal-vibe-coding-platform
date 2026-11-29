@@ -5,6 +5,7 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import FilesPanel from '$lib/components/FilesPanel.svelte';
 	import GitHubConnection from '$lib/components/GitHubConnection.svelte';
+	import PrototypeArtifactUpload from '$lib/components/PrototypeArtifactUpload.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
 	import type { PageData } from './$types';
@@ -443,6 +444,7 @@
 				{#if secretsError}<p class="text-[11px] text-red-600">{secretsError}</p>{/if}
 				{#if data.app.role === 'head_chef'}
 					<GitHubConnection appId={data.app.id} />
+					{#if data.prototypeDeployEnabled}<PrototypeArtifactUpload appId={data.app.id} />{/if}
 					<button
 						type="button"
 						onclick={loadStorage}

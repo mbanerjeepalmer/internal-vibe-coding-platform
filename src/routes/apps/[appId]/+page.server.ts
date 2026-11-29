@@ -11,7 +11,7 @@ export const load: PageServerLoad = async ({ params, locals, platform, url }) =>
 	const app = await getAppAccess(db, locals.user.id, params.appId);
 	if (!app) throw error(404, 'App not found, or you do not have access to it.');
 
-	return { app, user: locals.user };
+	return { app, user: locals.user, prototypeDeployEnabled: app.role === 'head_chef' && platform?.env.PROTOTYPE_DEPLOY_ENABLED === 'true' && !!platform?.env.PROTOTYPE_CLOUDFLARE_ACCOUNT_ID && !!platform?.env.PROTOTYPE_CLOUDFLARE_API_TOKEN };
 };
 
 export const actions: Actions = {

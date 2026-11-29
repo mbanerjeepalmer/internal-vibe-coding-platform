@@ -17,3 +17,15 @@ For now use a separately managed trusted CI/CD workflow to deploy. Do not enable
 Static-asset upload has only been exercised with mocked Cloudflare responses, not a real account. Asset input is capped at 64 files and 750 KB decoded; the complete endpoint request remains capped at 1.1 MB. It uses fixed platform-provided metadata rather than project-provided Wrangler configuration.
 
 The optional platform-only `PROTOTYPE_D1_APP_DATABASES` configuration maps App UUIDs to pre-created D1 UUIDs in the **isolated prototype account**. The uploader attaches the matched database as `env.DB`; artifact JSON cannot choose resource IDs or binding metadata. Duplicate database assignments are rejected. This is an administrative allowlist, not proof that an ID is safe: the administrator must verify every database belongs to the isolated account and contains no production data. Migrations are not applied by this endpoint. Removing a mapping removes the DB binding on the next upload; the database is not deleted.
+
+## Package and upload a prototype artifact
+
+The platform still does not run a build or extract build output from the sandbox. In a disposable build environment, first build the project with **no deployment credentials present**, then package the already-built JavaScript ES modules (and optional static files):
+
+```sh
+node scripts/package-prototype-artifact.mjs MODULE_DIR ENTRYPOINT OUTPUT.json [ASSET_DIR]
+```
+
+For example, `node scripts/package-prototype-artifact.mjs ./dist/server index.js ./prototype-artifact.json ./dist/client`. The entrypoint is relative to `MODULE_DIR`. These paths are examples; a project's actual build output may differ. The packager rejects symlinks, enforces the prototype's bounds and creates the output exclusively with owner-only permissions. It does not execute the build or know which generated files belong to the Worker. Never include secrets or private data in static assets.
+
+When prototype deployment is explicitly enabled and its **isolated-account** credentials are configured, Head Chefs can choose the JSON artifact in the App panel and upload it. This replaces only the prototype Worker identified by the app ID. The upload does not attach a route or enable access control for the Worker, apply migrations or preserve production bindings. Static files, Worker code and any pre-assigned prototype D1 contents must be treated as exposed to anyone who can reach the deployed prototype. Do not enable this against production resources. The prototype UI and API are unavailable unless the opt-in and credentials are set.
