@@ -212,14 +212,25 @@ export class WorkspaceSandbox extends DurableObject {
         if (!image) throw new Error('Workspace image is not configured');
         container.start({ image, enableInternet: true });
       }
-      const create = await this.run(['mkdir', '-p', ROOT]);
-      if (create.exitCode) throw new Error('Could not create the workspace');
-      if (snapshot) await this.fs('restore', { data: base64(snapshot) });
-      else {
-        const seed = await this.run(['sh', '-c', "test -f index.js || printf 'export default {fetch(){return new Response(\"Hello from Vibe Kitchen\")}}' > index.js; test -f wrangler.jsonc || printf '{\"name\":\"vibe-workspace\",\"main\":\"index.js\",\"compatibility_date\":\"2026-11-22\"}' > wrangler.jsonc"], { cwd: ROOT });
-        if (seed.exitCode) throw new Error('Could not initialize the workspace');
+      try {
+        const create = await this.run(['mkdir', '-p', ROOT]);
+        if (create.exitCode) throw new Error('Could not create the workspace');
+        if (snapshot) await this.fs('restore', { data: base64(snapshot) });
+        else {
+          const seed = await this.run(['sh', '-c', "test -f index.js || printf 'export default {fetch(){return new Response(\"Hello from Vibe Kitchen\")}}' > index.js; test -f wrangler.jsonc || printf '{\"name\":\"vibe-workspace\",\"main\":\"index.js\",\"compatibility_date\":\"2026-11-22\"}' > wrangler.jsonc"], { cwd: ROOT });
+          if (seed.exitCode) throw new Error('Could not initialize the workspace');
+        }
+        await this.ctx.storage.put('workspace-ready', true);
+      } catch (error) {
+        // Only the container created in this call is eligible for cleanup;
+        // no agent-facing operations can run before workspace-ready is set.
+        // The durable source snapshot remains untouched for a later retry.
+        // Clear the marker before destroying in case the write committed but
+        // its response was interrupted. On a storage failure leave it running.
+        await this.ctx.storage.delete('workspace-ready');
+        await container.destroy();
+        throw error;
       }
-      await this.ctx.storage.put('workspace-ready', true);
     });
   }
   async start(options: { environment?: Record<string, string>; kitchenGuidance?: string; kitchenSkills?: Array<{ id: string; content: string }> }): Promise<void> {
