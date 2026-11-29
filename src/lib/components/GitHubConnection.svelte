@@ -13,7 +13,22 @@
 	let targetBranch = $state('');
 	let prTitle = $state('');
 	let prBody = $state('');
+	let newBranch = $state('');
+	let createdBranch = $state('');
 	let pullRequest = $state<{ url: string; number: number } | null>(null);
+	async function createBranch() {
+		busy = true; message = ''; createdBranch = '';
+		try {
+			const response = await fetch(`/api/kitchen/${appId}/github/branch`, {
+				method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ repository: selected, base: branch, name: newBranch })
+			});
+			const result = await response.json() as { message?: string; name?: string; sha?: string };
+			if (!response.ok || !result.name || !result.sha) throw new Error(result.message ?? 'Could not create branch.');
+			createdBranch = `Created ${result.name} at ${result.sha}. This does not change the workspace.`;
+		} catch (error) { message = error instanceof Error ? error.message : 'Could not create branch.'; }
+		finally { busy = false; }
+	}
 	async function createPullRequest() {
 		busy = true; message = ''; pullRequest = null;
 		try {
@@ -74,6 +89,13 @@
 			</select>
 		</label>
 		<button type="button" onclick={importContent} disabled={busy || !branch} class="rounded border px-2 py-1 disabled:opacity-50">Import a copy</button>
+		<details>
+			<summary class="cursor-pointer">Create a branch on GitHub</summary>
+			<p>Starts from the selected remote branch; it does not change the current workspace. The Kitchen token needs repository contents write permission.</p>
+			<label class="block">New branch <input class="w-full rounded border p-1" bind:value={newBranch} disabled={busy} maxlength="200" /></label>
+			<button type="button" onclick={createBranch} disabled={busy || !branch || !newBranch.trim()} class="rounded border px-2 py-1 disabled:opacity-50">Create branch</button>
+			{#if createdBranch}<p>{createdBranch}</p>{/if}
+		</details>
 		<details>
 			<summary class="cursor-pointer">Open a GitHub pull request</summary>
 			<p>Uses the selected branch already on GitHub; local changes are not pushed. The Kitchen token needs pull request write permission.</p>

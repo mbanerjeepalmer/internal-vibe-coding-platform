@@ -3,7 +3,7 @@ export type PullRequestInput = { repository: string; head: string; base: string;
 // GitHub branch names cannot contain whitespace, control characters, '..',
 // or a refspec colon. In particular, forbid `owner:branch`: this endpoint
 // only opens PRs between branches of the selected repository.
-function validBranch(value: string): boolean {
+export function validBranch(value: string): boolean {
 	return value.length > 0 && value.length <= 200 && !/[\s~^:?*\[\\\x00-\x1f\x7f]/.test(value) &&
 		!value.includes('..') && !value.includes('@{') && !value.includes('//') &&
 		!value.startsWith('/') && !value.endsWith('/') && !value.endsWith('.') &&
