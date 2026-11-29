@@ -15,7 +15,7 @@ export const POST: RequestHandler = async (event) => {
 
 	const secrets = await effectiveAppSecrets(db, app.id, event.platform?.env.SECRET_ENCRYPTION_KEY);
 	const options = await resolveSandboxStartOptions(db, app, event.platform, secrets);
-	const sandbox = await getSandboxProvider().getOrCreateSandbox(app.id, options);
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	const session = await createSession(sandbox);
 
 	// Resolve the model ourselves rather than trust whatever the client sent:

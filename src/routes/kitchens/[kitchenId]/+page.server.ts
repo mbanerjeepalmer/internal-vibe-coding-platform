@@ -32,7 +32,7 @@ export const load: PageServerLoad = async ({ params, locals, platform, url }) =>
 		listKitchenMembers(database, kitchen.id),
 		getKitchenSkillIds(database, kitchen.id)
 	]);
-	await reconcileSandboxStates(apps);
+	await reconcileSandboxStates(apps, platform);
 
 	// Only what the settings UI needs — never send the full SKILL.md content to the client.
 	const skillCatalog = SKILL_CATALOG.map(({ id, name, summary }) => ({ id, name, summary }));

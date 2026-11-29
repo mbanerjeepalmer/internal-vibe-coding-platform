@@ -16,13 +16,13 @@ export const DELETE: RequestHandler = async (event) => {
 	const bucket = event.platform?.env.APP_SOURCE;
 	if (bucket) {
 		try {
-			await saveAppSource(bucket, app.id, getSandboxProvider());
+			await saveAppSource(bucket, app.id, getSandboxProvider(event.platform));
 			await markSourceSaved(db, app.id);
 		} catch (err) {
 			console.error(`Could not save ${app.id}'s source before destroying its sandbox`, err);
 		}
 	}
-	await getSandboxProvider().destroySandbox(app.id);
+	await getSandboxProvider(event.platform).destroySandbox(app.id);
 	await markSandboxDestroyed(db, app.id);
 	return json({ ok: true });
 };

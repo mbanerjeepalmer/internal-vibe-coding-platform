@@ -68,7 +68,7 @@ export const POST: RequestHandler = async (event) => {
 	catch { throw error(502, 'GitHub archive download failed. Please try again.'); }
 	if (!download.ok) throw error(502, `GitHub archive download failed (${download.status}).`);
 	const bytes = await boundedBytes(download);
-	const provider = getSandboxProvider();
+	const provider = getSandboxProvider(event.platform);
 	const options = await resolveSandboxStartOptions(db, app, event.platform);
 	await provider.getOrCreateSandbox(app.id, options);
 	const id = crypto.randomUUID();

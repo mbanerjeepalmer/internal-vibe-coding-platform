@@ -1,0 +1,8 @@
+{
+  "name": "vibe-workspace-experiment",
+  "main": "workspace.ts",
+  "compatibility_date": "2026-11-22",
+  "containers": [{ "class_name": "WorkspaceSandbox", "scheduling_policy": "durable_object", "images": { "agent": { "dockerfile": "./Dockerfile.workspace" } } }],
+  "durable_objects": { "bindings": [{ "name": "CLOUDFLARE_SANDBOX", "class_name": "WorkspaceSandbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorkspaceSandbox"] }]
+}

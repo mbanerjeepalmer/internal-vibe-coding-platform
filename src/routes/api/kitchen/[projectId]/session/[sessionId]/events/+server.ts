@@ -10,7 +10,7 @@ import { requireActiveAppSession } from '$lib/server/authz';
 export const GET: RequestHandler = async (event) => {
 	const { app } = await requireActiveAppSession(event);
 	const { params, url, fetch } = event;
-	const sandbox = await getSandboxProvider().getOrCreateSandbox(app.id);
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id);
 	const after = url.searchParams.get('after') ?? undefined;
 	const upstream = await fetchEventStream(sandbox, params.sessionId, after, fetch);
 

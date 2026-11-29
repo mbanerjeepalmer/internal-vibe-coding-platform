@@ -1,0 +1,185 @@
+// Isolated development-only implementation of the workspace RPC contract.
+// Not exported by the production Worker or configured in wrangler.jsonc.
+import { DurableObject } from 'cloudflare:workers';
+
+const ROOT = '/workspace/project';
+const SCRIPT = String.raw`
+import sys, os, json, base64, tarfile, io, stat
+root = '/workspace/project'
+request = json.load(sys.stdin)
+action = request['action']
+NOFOLLOW = os.O_NOFOLLOW | os.O_CLOEXEC
+DIR = os.O_RDONLY | os.O_DIRECTORY | NOFOLLOW
+def parts(path):
+    if not isinstance(path, str) or path.startswith('/') or '\x00' in path: raise ValueError('invalid path')
+    chunks = [p for p in path.split('/') if p and p != '.']
+    if '..' in chunks: raise ValueError('invalid path')
+    return chunks
+def directory(chunks):
+    fd = os.open(root, DIR)
+    try:
+        for name in chunks:
+            nextfd = os.open(name, DIR, dir_fd=fd)
+            os.close(fd)
+            fd = nextfd
+        return fd
+    except:
+        os.close(fd)
+        raise
+if action == 'restore':
+    data = base64.b64decode(request['data'], validate=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
+        members = archive.getmembers()
+        if len(members) > 10000 or sum(max(x.size,0) for x in members) > 64*1024*1024: raise ValueError('snapshot too large')
+        if any(not (x.isfile() or x.isdir()) for x in members): raise ValueError('unsupported snapshot entry')
+        archive.extractall(root, members=members, filter='data')
+elif action == 'list':
+    chunks = parts(request['path']); fd = directory(chunks); out = []
+    try:
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.is_symlink(): continue
+                st = entry.stat(follow_symlinks=False)
+                out.append(dict(name=entry.name, path='/'.join(chunks+[entry.name]), isDir=stat.S_ISDIR(st.st_mode), size=st.st_size))
+    finally: os.close(fd)
+    print(json.dumps(sorted(out, key=lambda x: (not x['isDir'], x['name']))))
+elif action == 'write':
+    chunks = parts(request['path'])
+    if not chunks: raise ValueError('filename required')
+    fd = directory(chunks[:-1])
+    try:
+        child = os.open(chunks[-1], os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | NOFOLLOW, 0o600, dir_fd=fd)
+        with os.fdopen(child, 'wb') as output:
+            if not stat.S_ISREG(os.fstat(output.fileno()).st_mode): raise ValueError('regular file required')
+            os.ftruncate(output.fileno(), 0)
+            output.write(base64.b64decode(request['data'], validate=True))
+    finally: os.close(fd)
+elif action == 'export':
+    result = io.BytesIO()
+    excluded = {'.git','node_modules','.wrangler','dist','build','.svelte-kit','.next','.cache','.turbo'}
+    count = 0; total = 0
+    with tarfile.open(fileobj=result, mode='w:gz') as archive:
+        def walk(fd, prefix):
+            global count, total
+            with os.scandir(fd) as entries:
+                names = sorted(entry.name for entry in entries)
+            for name in names:
+                if name in excluded or name == '.env' or name.startswith('.env.') or name == '.dev.vars' or name.startswith('.dev.vars.'): continue
+                try: child = os.open(name, os.O_RDONLY | os.O_NONBLOCK | NOFOLLOW, dir_fd=fd)
+                except OSError: continue
+                try:
+                    st = os.fstat(child); name_in_archive = '/'.join(prefix+[name]); count += 1
+                    if count > 10000: raise ValueError('too many entries')
+                    if stat.S_ISDIR(st.st_mode):
+                        info = tarfile.TarInfo(name_in_archive); info.type = tarfile.DIRTYPE; info.mode = st.st_mode & 0o777
+                        archive.addfile(info); walk(child, prefix+[name])
+                    elif stat.S_ISREG(st.st_mode):
+                        total += st.st_size
+                        if total > 64*1024*1024: raise ValueError('source too large')
+                        info = tarfile.TarInfo(name_in_archive); info.size = st.st_size; info.mode = st.st_mode & 0o777
+                        with os.fdopen(os.dup(child), 'rb') as source: archive.addfile(info, source)
+                finally: os.close(child)
+        fd = directory([])
+        try: walk(fd, [])
+        finally: os.close(fd)
+    print(base64.b64encode(result.getvalue()).decode())
+`;
+
+function base64(bytes: Uint8Array): string {
+  let output = '';
+  for (let i = 0; i < bytes.length; i += 32768) output += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(output);
+}
+function unbase64(s: string): Uint8Array {
+  return Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+}
+
+export class WorkspaceSandbox extends DurableObject {
+  private queue: Promise<unknown> = Promise.resolve();
+  private container(): Container {
+    if (!this.ctx.container) throw new Error('Workspace container is unavailable');
+    return this.ctx.container;
+  }
+  private exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const result = this.queue.then(fn);
+    this.queue = result.catch(() => {});
+    return result;
+  }
+  private async run(argv: string[], options?: ContainerExecOptions): Promise<{ exitCode: number; output: string }> {
+    const process = await this.container().exec(argv, options);
+    const result = await process.output();
+    return { exitCode: result.exitCode, output: new TextDecoder().decode(result.stdout) + new TextDecoder().decode(result.stderr) };
+  }
+  private async fs(action: string, data: Record<string, unknown>): Promise<string> {
+    const process = await this.container().exec(['python3', '-c', SCRIPT], { stdin: 'pipe' });
+    if (!process.stdin) throw new Error('Workspace stdin is unavailable');
+    const writer = process.stdin.getWriter();
+    await writer.write(new TextEncoder().encode(JSON.stringify({ action, ...data })));
+    await writer.close();
+    const result = await process.output();
+    if (result.exitCode !== 0) throw new Error('Workspace file operation failed');
+    return new TextDecoder().decode(result.stdout).trim();
+  }
+  async needsProvisioning(): Promise<boolean> {
+    const ready = await this.ctx.storage.get<boolean>('workspace-ready');
+    if (ready && !this.container().running) throw new Error('Workspace stopped unexpectedly; restore from a saved source snapshot before proceeding');
+    return !ready;
+  }
+  async provision(snapshot: Uint8Array | null): Promise<void> {
+    return this.exclusive(async () => {
+      if (await this.ctx.storage.get<boolean>('workspace-ready')) return;
+      const container = this.container();
+      const image = (container as Container & { images?: { agent?: string } }).images?.agent;
+      if (!container.running) {
+        if (!image) throw new Error('Workspace image is not configured');
+        container.start({ image, enableInternet: true });
+      }
+      const create = await this.run(['mkdir', '-p', ROOT]);
+      if (create.exitCode) throw new Error('Could not create the workspace');
+      if (snapshot) await this.fs('restore', { data: base64(snapshot) });
+      else {
+        const seed = await this.run(['sh', '-c', "test -f index.js || printf 'export default {fetch(){return new Response(\"Hello from Vibe Kitchen\")}}' > index.js; test -f wrangler.jsonc || printf '{\"name\":\"vibe-workspace\",\"main\":\"index.js\",\"compatibility_date\":\"2026-11-22\"}' > wrangler.jsonc"], { cwd: ROOT });
+        if (seed.exitCode) throw new Error('Could not initialize the workspace');
+      }
+      await this.ctx.storage.put('workspace-ready', true);
+    });
+  }
+  async start(options: { environment?: Record<string, string> }): Promise<void> {
+    if (!this.container().running || !await this.ctx.storage.get<boolean>('workspace-ready')) throw new Error('Workspace is not ready');
+    // Do not log the environment or put its values in shell arguments.
+    const started = await this.run(['sh', '-c', 'pgrep -f "[o]pencode serve" >/dev/null || (nohup opencode serve --port 4096 --hostname 0.0.0.0 >/tmp/opencode.log 2>&1 </dev/null &)'], { cwd: ROOT, env: options.environment });
+    if (started.exitCode) throw new Error('Could not start the coding agent');
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      try {
+        const response = await this.container().getTcpPort(4096).fetch(new Request('http://sandbox.internal/api/health'));
+        if (response.ok) return;
+      } catch { /* server is still starting */ }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+    throw new Error('Coding agent did not become ready');
+  }
+  async isRunning(): Promise<boolean> { return this.container().running; }
+  async proxy(port: number, request: Request): Promise<Response> {
+    if (!Number.isInteger(port) || port < 1 || port > 65535) return new Response('Invalid port', { status: 400 });
+    if (!this.container().running) return new Response('Workspace is not running', { status: 503 });
+    return this.container().getTcpPort(port).fetch(request);
+  }
+  async execute(command: string): Promise<{ exitCode: number; output: string }> {
+    if (!this.container().running) throw new Error('Workspace is not running');
+    return this.run(['sh', '-lc', command], { cwd: ROOT });
+  }
+  async listFiles(path: string) { return JSON.parse(await this.fs('list', { path })); }
+  async writeFile(path: string, bytes: Uint8Array) { await this.fs('write', { path, data: base64(bytes) }); }
+  async exportSource(): Promise<Uint8Array> { return unbase64(await this.fs('export', {})); }
+  async destroy(): Promise<void> {
+    await this.exclusive(async () => {
+      await this.container().destroy();
+      await this.ctx.storage.delete('workspace-ready');
+    });
+  }
+}
+
+// No public shell or workspace endpoint. Call RPC only via an authenticated
+// application binding after checking membership for the selected app.
+export default { fetch() { return new Response('Not found', { status: 404 }); } };

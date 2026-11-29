@@ -1,0 +1,5 @@
+FROM node:24-trixie-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 ca-certificates git tar gzip curl procps && rm -rf /var/lib/apt/lists/*
+RUN npm install -g opencode-ai@1.18.25
+WORKDIR /workspace/project
+CMD ["sleep", "infinity"]

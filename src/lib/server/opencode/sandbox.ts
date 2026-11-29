@@ -10,6 +10,7 @@
 import { env } from '$env/dynamic/private';
 import { dev } from '$app/environment';
 import type { Sandbox as DaytonaSandboxHandle } from '@daytona/sdk';
+import { CloudflareWorkspaceProvider, type CloudflareWorkspaceNamespace } from './cloudflare-provider';
 
 export interface Sandbox {
 	projectId: string;
@@ -1163,17 +1164,25 @@ function patchFetchForWorkersCacheBug() {
 
 let provider: SandboxProvider | undefined;
 
-export function getSandboxProvider(): SandboxProvider {
+export function getSandboxProvider(platform?: App.Platform): SandboxProvider {
+	const selected = env.SANDBOX_PROVIDER || (env.DAYTONA_API_KEY ? 'daytona' : dev ? 'local' : '');
+	if (selected === 'cloudflare') {
+		// This path is for a locally configured experiment only. The real DO
+		// workspace bridge and its recovery guarantees have not been verified.
+		if (!dev || env.CLOUDFLARE_SANDBOX_EXPERIMENTAL !== '1') {
+			throw new Error('Cloudflare sandbox support is not configured yet. Select daytona or use local development.');
+		}
+		const namespace = (platform?.env as (Env & { CLOUDFLARE_SANDBOX?: CloudflareWorkspaceNamespace }) | undefined)?.CLOUDFLARE_SANDBOX;
+		if (!namespace) throw new Error('The experimental Cloudflare sandbox binding is missing.');
+		return new CloudflareWorkspaceProvider(namespace);
+	}
 	if (!provider) {
-		const selected = env.SANDBOX_PROVIDER || (env.DAYTONA_API_KEY ? 'daytona' : dev ? 'local' : '');
 		if (selected === 'daytona') {
 			if (!env.DAYTONA_API_KEY) throw new Error('SANDBOX_PROVIDER=daytona requires DAYTONA_API_KEY.');
 			provider = new DaytonaSandboxProvider(env.DAYTONA_API_KEY, env.OPENAI_API_KEY);
 		} else if (selected === 'local') {
 			if (!dev) throw new Error('The local sandbox provider is available only in development.');
 			provider = new LocalProcessSandboxProvider();
-		} else if (selected === 'cloudflare') {
-			throw new Error('Cloudflare sandbox support is not configured yet. Select daytona or use local development.');
 		} else {
 			throw new Error(selected ? `Unknown SANDBOX_PROVIDER: ${selected}` : 'Configure SANDBOX_PROVIDER and the required credentials.');
 		}
@@ -1189,9 +1198,9 @@ export function getSandboxProvider(): SandboxProvider {
 // `sandboxState` (the Kitchens dashboard, a Kitchen's app list, a user's
 // profile) must call this or it'll show stale "running" apps forever.
 export async function reconcileSandboxStates<T extends { id: string; sandboxState: string }>(
-	apps: T[]
+	apps: T[], platform?: App.Platform
 ): Promise<void> {
-	const sandboxProvider = getSandboxProvider();
+	const sandboxProvider = getSandboxProvider(platform);
 	await Promise.all(
 		apps.map(async (app) => {
 			if (app.sandboxState !== 'running') return;

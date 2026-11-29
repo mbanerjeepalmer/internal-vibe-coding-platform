@@ -27,7 +27,7 @@ export const GET: RequestHandler = async (event) => {
 	const { db, app } = await requireAppAccess(event);
 	const path = parsePath(event.url.searchParams.get('path'));
 	const options = await resolveSandboxStartOptions(db, app, event.platform);
-	const entries = await getSandboxProvider().listFiles(app.id, path, options);
+	const entries = await getSandboxProvider(event.platform).listFiles(app.id, path, options);
 	return json({ path, entries });
 };
 
@@ -42,7 +42,7 @@ export const POST: RequestHandler = async (event) => {
 		throw error(400, `Upload at most ${MAX_FILES_PER_UPLOAD} files at a time.`);
 	}
 
-	const sandboxProvider = getSandboxProvider();
+	const sandboxProvider = getSandboxProvider(event.platform);
 	const options = await resolveSandboxStartOptions(db, app, event.platform);
 	const written: string[] = [];
 	for (const file of files) {
