@@ -2,6 +2,7 @@
 // See https://svelte.dev/docs/kit/types#app.d.ts
 // for information about these interfaces
 declare global {
+	const __VIBE_LOCAL_SANDBOX_BUILD__: boolean;
 	// Wrangler only includes declared bindings in generated types. These are
 	// deployment secrets, so they remain explicitly typed here rather than
 	// being committed to wrangler.jsonc.

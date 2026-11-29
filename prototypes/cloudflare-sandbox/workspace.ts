@@ -203,6 +203,10 @@ export class WorkspaceSandbox extends DurableObject {
     return this.exclusive(async () => {
       if (await this.ctx.storage.get<boolean>('workspace-ready')) return;
       const container = this.container();
+      // Never restore into a live, previously started container: an agent or
+      // background shell there could race filesystem setup. Recovery requires
+      // an explicitly stopped/destroyed experimental container.
+      if (container.running) throw new Error('Uninitialized workspace container is running; stop it before retrying provisioning');
       const image = (container as Container & { images?: { agent?: string } }).images?.agent;
       if (!container.running) {
         if (!image) throw new Error('Workspace image is not configured');
@@ -237,16 +241,19 @@ export class WorkspaceSandbox extends DurableObject {
   async isRunning(): Promise<boolean> { return this.container().running; }
   async proxy(port: number, request: Request): Promise<Response> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) return new Response('Invalid port', { status: 400 });
-    if (!this.container().running) return new Response('Workspace is not running', { status: 503 });
+    if (!this.container().running || !await this.ctx.storage.get<boolean>('workspace-ready')) return new Response('Workspace is not running', { status: 503 });
     return this.container().getTcpPort(port).fetch(request);
   }
   async execute(command: string): Promise<{ exitCode: number; output: string }> {
-    if (!this.container().running) throw new Error('Workspace is not running');
+    if (!this.container().running || !await this.ctx.storage.get<boolean>('workspace-ready')) throw new Error('Workspace is not running');
     return this.run(['sh', '-lc', command], { cwd: ROOT });
   }
-  async listFiles(path: string) { return JSON.parse(await this.fs('list', { path })); }
-  async writeFile(path: string, bytes: Uint8Array) { await this.fs('write', { path, data: base64(bytes) }); }
-  async exportSource(): Promise<Uint8Array> { return unbase64(await this.fs('export', {})); }
+  async listFiles(path: string) { await this.assertReady(); return JSON.parse(await this.fs('list', { path })); }
+  async writeFile(path: string, bytes: Uint8Array) { await this.assertReady(); await this.fs('write', { path, data: base64(bytes) }); }
+  async exportSource(): Promise<Uint8Array> { await this.assertReady(); return unbase64(await this.fs('export', {})); }
+  private async assertReady(): Promise<void> {
+    if (!this.container().running || !await this.ctx.storage.get<boolean>('workspace-ready')) throw new Error('Workspace is not running');
+  }
   async destroy(): Promise<void> {
     await this.exclusive(async () => {
       await this.container().destroy();

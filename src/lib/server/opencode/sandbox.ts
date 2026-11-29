@@ -1169,7 +1169,7 @@ export function getSandboxProvider(platform?: App.Platform): SandboxProvider {
 	if (selected === 'cloudflare') {
 		// This path is for a locally configured experiment only. The real DO
 		// workspace bridge and its recovery guarantees have not been verified.
-		if (!dev || env.CLOUDFLARE_SANDBOX_EXPERIMENTAL !== '1') {
+		if ((!dev && !__VIBE_LOCAL_SANDBOX_BUILD__) || env.CLOUDFLARE_SANDBOX_EXPERIMENTAL !== '1') {
 			throw new Error('Cloudflare sandbox support is not configured yet. Select daytona or use local development.');
 		}
 		const namespace = (platform?.env as (Env & { CLOUDFLARE_SANDBOX?: CloudflareWorkspaceNamespace }) | undefined)?.CLOUDFLARE_SANDBOX;
