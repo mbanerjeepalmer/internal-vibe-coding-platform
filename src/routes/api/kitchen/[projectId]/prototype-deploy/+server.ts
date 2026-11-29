@@ -1,6 +1,7 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { requireAppAccess } from '$lib/server/authz';
+import { prepareStaticAssets } from '$lib/server/trusted-worker-assets';
 import { prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '$lib/server/trusted-worker-upload';
 
 /**
@@ -51,8 +52,9 @@ export const POST: RequestHandler = async (event) => {
 		} else {
 			artifact = validateWorkerArtifact(input);
 		}
+		if (input && typeof input === 'object' && 'assets' in input) await prepareStaticAssets(input.assets);
 	} catch {
-		return json({ success: false, message: 'Invalid code-only Worker artifact.' }, { status: 400 });
+		return json({ success: false, message: 'Invalid Worker artifact or assets.' }, { status: 400 });
 	}
 	// Only dedicated prototype credentials are allowed. Never fall back to
 	// shared Kitchen or platform deployment credentials.
@@ -62,8 +64,8 @@ export const POST: RequestHandler = async (event) => {
 		return json({ success: false, message: 'Cloudflare deployment credentials are not configured.' }, { status: 503 });
 	}
 	try {
-		await uploadPrototypeWorker(app.id, artifact, { accountId, apiToken });
-		return json({ success: true, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. Bindings, static assets, migrations and a public URL are not configured by this endpoint.' });
+		await uploadPrototypeWorker(app.id, artifact, { accountId, apiToken }, fetch, input && typeof input === 'object' && 'assets' in input ? input.assets : undefined);
+		return json({ success: true, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. D1 bindings, migrations and a public URL are not configured by this endpoint.' });
 	} catch {
 		// Never surface provider messages or credential material to the browser.
 		return json({ success: false, message: 'Prototype upload failed. Check the module and Cloudflare deployment configuration.' }, { status: 502 });

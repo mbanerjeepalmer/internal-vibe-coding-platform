@@ -1,3 +1,5 @@
+import { prepareStaticAssets, uploadStaticAssets } from './trusted-worker-assets.ts';
+
 /** Check the experimental upload gate before reading artifacts or credentials. */
 export function prototypeDeploymentAccess(role: string, enabled?: string): 403 | 503 | null {
 	if (role !== 'head_chef') return 403;
@@ -36,7 +38,8 @@ export async function uploadPrototypeWorker(
 	appId: string,
 	artifact: WorkerArtifact | string,
 	credentials: { accountId: string; apiToken: string },
-	request: typeof fetch = fetch
+	request: typeof fetch = fetch,
+	assets?: unknown
 ): Promise<void> {
 	// Fixed platform-owned name and separate prototype namespace: callers
 	// cannot choose a production worker or override the target via wrangler.
@@ -47,12 +50,15 @@ export async function uploadPrototypeWorker(
 		throw new Error('Invalid Cloudflare credentials.');
 	}
 	const validated = validateWorkerArtifact(typeof artifact === 'string' ? { entrypoint: 'worker.js', modules: { 'worker.js': artifact } } : artifact);
+	const script = `vibe-prototype-${appId.toLowerCase()}`;
+	const preparedAssets = assets === undefined ? undefined : await prepareStaticAssets(assets);
+	const completion = preparedAssets ? await uploadStaticAssets(credentials.accountId, script, credentials.apiToken, preparedAssets, request) : undefined;
 	const form = new FormData();
-	form.set('metadata', JSON.stringify({ main_module: validated.entrypoint, compatibility_date: '2026-08-30' }));
+	const metadata = { main_module: validated.entrypoint, compatibility_date: '2026-08-30', ...(completion ? { assets: { jwt: completion }, bindings: [{ name: 'ASSETS', type: 'assets' }] } : {}) };
+	form.set('metadata', JSON.stringify(metadata));
 	for (const [name, source] of Object.entries(validated.modules)) {
 		form.set(name, new Blob([source], { type: 'application/javascript+module' }), name);
 	}
-	const script = `vibe-prototype-${appId.toLowerCase()}`;
 	const response = await request(`https://api.cloudflare.com/client/v4/accounts/${credentials.accountId}/workers/scripts/${script}`, {
 		method: 'PUT',
 		headers: { Authorization: `Bearer ${credentials.apiToken}` },

@@ -51,3 +51,35 @@ test('validates and uploads a bounded multi-module artifact', async () => {
  assert.throws(() => validateWorkerArtifact({entrypoint:'missing.js', modules: {'index.js':'x'}}));
  assert.throws(() => validateWorkerArtifact({entrypoint:'index.js', modules: {'index.js':'x'.repeat(1000001)}}));
 });
+
+test('uploads static assets with an upload-session JWT before the fixed worker', async () => {
+ const calls=[];
+ const assets={'/index.html':{contentBase64:'PGgxPkhlbGxvPC9oMT4=',contentType:'text/html; charset=utf-8'}};
+ await uploadPrototypeWorker(id, 'export default {}', creds, async (url,init) => {
+  calls.push({url,init});
+  if (url.endsWith('assets-upload-session')) {
+   const manifest=JSON.parse(init.body).manifest;
+   assert.equal(manifest['/index.html'].size,14);
+   assert.match(manifest['/index.html'].hash,/^[0-9a-f]{32}$/);
+   return Response.json({success:true,result:{jwt:'upload-token',buckets:[[manifest['/index.html'].hash]]}});
+  }
+  if (url.endsWith('assets/upload?base64=true')) {
+   assert.equal(init.headers.Authorization,'Bearer upload-token');
+   assert.equal([...init.body.values()][0].type,'text/html; charset=utf-8');
+   return Response.json({success:true,result:{jwt:'completion-token'}});
+  }
+  const metadata=JSON.parse(init.body.get('metadata'));
+  assert.equal(metadata.assets.jwt,'completion-token');
+  assert.deepEqual(metadata.bindings,[{name:'ASSETS',type:'assets'}]);
+  return Response.json({success:true});
+ },assets);
+ assert.equal(calls.length,3);
+ assert.equal(calls[0].init.headers.Authorization,`Bearer ${creds.apiToken}`);
+});
+
+test('rejects unsafe asset paths and unknown upload hashes without publishing', async () => {
+ let called=false;
+ await assert.rejects(uploadPrototypeWorker(id,'code',creds,async()=>{called=true;return Response.json({success:true});},{'/../.env':{contentBase64:'YQ==',contentType:'text/plain'}}),/Invalid asset/);
+ assert.equal(called,false);
+ await assert.rejects(uploadPrototypeWorker(id,'code',creds,async()=>Response.json({success:true,result:{jwt:'token',buckets:[['unknown']]}}),{'/index.html':{contentBase64:'YQ==',contentType:'text/html'}}),/Invalid asset bucket/);
+});
