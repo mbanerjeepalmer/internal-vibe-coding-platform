@@ -31,8 +31,34 @@ if action == 'restore':
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
         members = archive.getmembers()
         if len(members) > 10000 or sum(max(x.size,0) for x in members) > 64*1024*1024: raise ValueError('snapshot too large')
-        if any(not (x.isfile() or x.isdir()) for x in members): raise ValueError('unsupported snapshot entry')
-        archive.extractall(root, members=members, filter='data')
+        seen = set()
+        for member in members:
+            chunks = parts(member.name)
+            if not chunks:
+                if member.isdir(): continue
+                raise ValueError('invalid snapshot entry')
+            name = '/'.join(chunks)
+            if name in seen or not (member.isfile() or member.isdir()): raise ValueError('unsupported snapshot entry')
+            seen.add(name)
+        for member in members:
+            chunks = parts(member.name)
+            if not chunks: continue
+            fd = directory([])
+            try:
+                for component in chunks[:-1] if member.isfile() else chunks:
+                    try: os.mkdir(component, 0o700, dir_fd=fd)
+                    except FileExistsError: pass
+                    nextfd = os.open(component, DIR, dir_fd=fd)
+                    os.close(fd); fd = nextfd
+                if member.isfile():
+                    child = os.open(chunks[-1], os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NONBLOCK | NOFOLLOW, 0o600, dir_fd=fd)
+                    with os.fdopen(child, 'wb') as output, archive.extractfile(member) as source:
+                        while True:
+                            chunk = source.read(65536)
+                            if not chunk: break
+                            output.write(chunk)
+                        os.fchmod(output.fileno(), member.mode & 0o777)
+            finally: os.close(fd)
 elif action == 'list':
     chunks = parts(request['path']); fd = directory(chunks); out = []
     try:

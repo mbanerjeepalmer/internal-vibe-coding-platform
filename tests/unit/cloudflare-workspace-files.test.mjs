@@ -58,3 +58,19 @@ finally: stop.set();t.join()
     assert.equal(await readFile(join(outside, 'victim'), 'utf8'), 'original');
   } finally { await rm(temp, { recursive: true, force: true }); }
 });
+
+test('snapshot restore rejects traversal and symlink destinations', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'vibe-cf-restore-'));
+  const project = join(temp, 'project');
+  const outside = join(temp, 'outside');
+  await mkdir(project); await mkdir(outside);
+  try {
+    await symlink(outside, join(project, 'escape'));
+    const build = (name) => spawnSync('python3', ['-c', 'import base64,io,sys,tarfile; b=io.BytesIO(); t=tarfile.open(fileobj=b,mode="w:gz"); x=tarfile.TarInfo(sys.argv[1]); x.size=1; t.addfile(x,io.BytesIO(b"x")); t.close(); print(base64.b64encode(b.getvalue()).decode())', name], { encoding: 'utf8' }).stdout.trim();
+    const run = (name) => spawnSync('python3', ['-c', script.replaceAll('/workspace/project', project)], { input: JSON.stringify({ action: 'restore', data: build(name) }), encoding: 'utf8' });
+    assert.notEqual(run('../outside/evil').status, 0);
+    assert.notEqual(run('escape/evil').status, 0);
+    assert.equal(run('nested/good').status, 0);
+    assert.equal(await readFile(join(project, 'nested', 'good'), 'utf8'), 'x');
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
