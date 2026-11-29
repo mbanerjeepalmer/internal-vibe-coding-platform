@@ -22,3 +22,16 @@ test('rejects traversal, secret names, duplicate paths and oversized input',()=>
  assert.throws(()=>validateGitHubCommit({...input,changes:[{path:'x',content:'a'},{path:'x',content:'b'}]}));
  assert.throws(()=>validateGitHubCommit({...input,changes:[{path:'x',content:'x'.repeat(1048577)}]}));
 });
+test('preserves binary bytes and executable mode using GitHub base64 blobs', async()=>{
+ let calls=0; const binary={...input,changes:[{path:'scripts/runner',content:'AAEC/w==',encoding:'base64',mode:'100755'}]};
+ await publishGitHubChanges(binary,'x',async (_url, options)=>{
+  calls++; const body=options.body && JSON.parse(options.body);
+  if(calls===1)return Response.json({object:{sha:head}});
+  if(calls===2)return Response.json({tree:{sha:tree}});
+  if(calls===3){assert.deepEqual(body,{content:'AAEC/w==',encoding:'base64'});return Response.json({sha:blob});}
+  if(calls===4){assert.equal(body.tree[0].mode,'100755');return Response.json({sha:nextTree});}
+  if(calls===5)return Response.json({sha:commit});
+  return Response.json({object:{sha:commit}});
+ });
+ for(const changes of [[{path:'x',content:'%%%!',encoding:'base64'}],[{path:'x',content:'x',mode:'120000'}],[{path:'x',content:null,mode:'100755'}]])assert.throws(()=>validateGitHubCommit({...input,changes}));
+});

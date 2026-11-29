@@ -1,7 +1,7 @@
 import { validBranch } from './github-pull-request.ts';
 
 /** A bounded, explicitly supplied set of UTF-8 files, not an implicit workspace scan. */
-export type GitHubChange = { path: string; content: string | null };
+export type GitHubChange = { path: string; content: string | null; encoding?: 'utf-8' | 'base64'; mode?: '100644' | '100755' };
 export type GitHubCommitInput = { repository: string; branch: string; expectedHead: string; message: string; changes: GitHubChange[] };
 const oid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 
@@ -23,8 +23,14 @@ export function validateGitHubCommit(input: GitHubCommitInput): void {
  let size = 0; const names = new Set<string>();
  for (const file of input.changes) {
   if (!file || typeof file.path !== 'string' || !safePath(file.path) || names.has(file.path) || !(typeof file.content === 'string' || file.content === null)) throw new Error('Invalid or duplicate file path or content.');
+  if (file.mode !== undefined && file.mode !== '100644' && file.mode !== '100755') throw new Error('Unsupported file mode.');
+  if (file.encoding !== undefined && file.encoding !== 'utf-8' && file.encoding !== 'base64') throw new Error('Unsupported file encoding.');
+  if (file.content === null && (file.encoding !== undefined || file.mode !== undefined)) throw new Error('Deleted files cannot specify mode or encoding.');
   names.add(file.path);
-  if (file.content !== null) size += new TextEncoder().encode(file.content).byteLength;
+  if (file.content !== null && file.encoding === 'base64') {
+   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(file.content)) throw new Error('Invalid base64 content.');
+   size += (file.content.length / 4) * 3 - (file.content.endsWith('==') ? 2 : file.content.endsWith('=') ? 1 : 0);
+  } else if (file.content !== null) size += new TextEncoder().encode(file.content).byteLength;
   if (size > 1024 * 1024) throw new Error('Changes exceed 1 MB.');
  }
 }
@@ -60,9 +66,9 @@ export async function publishGitHubChanges(input: GitHubCommitInput, token: stri
  for (const change of input.changes) {
   if (change.content === null) entries.push({ path: change.path, mode: '100644', type: 'blob', sha: null });
   else {
-   const blob = await api('/git/blobs', 'POST', { content: change.content, encoding: 'utf-8' });
+   const blob = await api('/git/blobs', 'POST', { content: change.content, encoding: change.encoding ?? 'utf-8' });
    if (!oid(blob.sha)) throw new Error('GitHub returned an invalid blob.');
-   entries.push({ path: change.path, mode: '100644', type: 'blob', sha: blob.sha });
+   entries.push({ path: change.path, mode: change.mode ?? '100644', type: 'blob', sha: blob.sha });
   }
  }
  const tree = await api('/git/trees', 'POST', { base_tree: treeSha, tree: entries });
