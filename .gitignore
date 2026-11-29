@@ -30,6 +30,10 @@ vite.config.ts.timestamp-*
 /blob-report
 /playwright/.cache
 /playwright/.auth
+/.playwright-mcp
+
+# Local reference media (large, not part of the app)
+/reference-media
 
 # Not essential, but sometimes MCP configs  include secrets
 .mcp.json
