@@ -22,8 +22,8 @@ node - "$first" "$retry" "$other" <<'NODE'
 const assert = require('node:assert/strict');
 const [first, retry, other] = process.argv.slice(2).map(JSON.parse);
 assert.equal(first.accepted, true); assert.equal(first.status, 'done');
-assert.equal(first.text, 'Local Pi Durable response.');
-assert.equal(retry.accepted, false); assert.equal(retry.text, first.text);
-assert.equal(other.accepted, true); assert.equal(other.status, 'done');
+assert.equal(first.text, 'Local Pi Durable response.'); assert.equal(first.calls, 1);
+assert.equal(retry.accepted, false); assert.equal(retry.text, first.text); assert.equal(retry.calls, 1);
+assert.equal(other.accepted, true); assert.equal(other.status, 'done'); assert.equal(other.calls, 1);
 console.log('PiHarness local Worker: submission, restart, idempotent retry, and session isolation passed.');
 NODE

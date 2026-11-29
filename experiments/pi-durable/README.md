@@ -40,7 +40,7 @@ PI_PROTOTYPE_FAUX=1 node run.mjs /tmp /tmp/pi-demo/session.sqlite 'Hello'
 
 ## Cloudflare Durable Object local experiment
 
-`cloudflare-local/` runs the actual Cloudflare Agents SDK `PiHarness` in a SQLite-backed Durable Object using Wrangler's local runtime and a scripted faux model. It is an isolated experiment; **do not deploy it**: it has no authentication or coding tools. It is not connected to the Vibe Kitchen application.
+`cloudflare-local/` runs the actual Cloudflare Agents SDK `PiHarness` in a SQLite-backed Durable Object using Wrangler's local runtime and a scripted faux model and a simulated sandbox command. It is an isolated experiment; **do not deploy it**: it has no authentication or real sandbox access. It is not connected to the Vibe Kitchen application.
 
 From the repository root, run `npm ci`; then:
 
@@ -50,6 +50,12 @@ npm ci
 ./cloudflare-local/smoke.sh
 ```
 
-The test starts Wrangler bound to localhost and uses a temporary local persistence directory, which it removes afterwards. It checks a completed request, a full Wrangler restart, deduplication on retry, and separate Durable Object state per session; it uses no secrets, external model, container, or remote Cloudflare resources. Port 8794 must be free. `WRANGLER` may be set to a compatible Wrangler executable. This does not validate mid-tool interruption, real models or sandbox tools, and is not an application integration. On restricted environments where Node cannot enumerate network interfaces, Wrangler may require a local-only workaround or a normal developer machine.
+The test starts Wrangler bound to localhost and uses a temporary local persistence directory, which it removes afterwards. It checks a simulated tool call, a completed request, a full Wrangler restart, deduplication on retry, and separate Durable Object state per session; it uses no secrets, external model, container, or remote Cloudflare resources. Port 8794 must be free. `WRANGLER` may be set to a compatible Wrangler executable. This does not validate mid-tool interruption, real models or real sandbox execution, and is not an application integration. On restricted environments where Node cannot enumerate network interfaces, Wrangler may require a local-only workaround or a normal developer machine.
 
 `agents` and Pi packages are pinned to the tested versions. Pi's persisted format can change across minor versions; test rollback and recovery before changing them.
+
+The product-side `createSandboxCommandTool` adapter pins the target App server-side, caps output, and declares command execution unsafe to replay. It is not yet registered in the product: a complete integration needs a per-App durable backend, authenticated session transport, workspace provisioning and recovery, and model configuration. Tool commands and their output can contain secrets; sandbox isolation and credential scoping are required, not just output truncation.
+
+## Experimental app-scoped turn transport
+
+`POST /api/kitchen/{appId}/pi/turn` is a separate, authenticated transport for a future `PI_HARNESS` Durable Object namespace. It resolves access before looking up the object by the server-authorised App ID and requires a caller-supplied operation ID for retry deduplication. When the binding is absent it returns HTTP 503; it never silently uses the faux-model experiment. This route is not wired to the existing OpenCode session UI, has no production binding, and does not yet provide a selectable agent. The actual backend must keep its own event/session contract and reject reused operation IDs with different prompt contents; test real provider authentication, cancellation, recovery and tools before enabling it.
