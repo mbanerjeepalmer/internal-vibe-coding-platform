@@ -16,15 +16,39 @@
 	let newBranch = $state('');
 	let createdBranch = $state('');
 	let pullRequest = $state<{ url: string; number: number } | null>(null);
-	let workspace = $state<{repository:string;branch:string;remoteChanged:boolean;changes:Array<{path:string;kind:string}>} | null>(null);
+	type WorkspaceReview = {repository:string;branch:string;remoteChanged:boolean;reviewHash:string;changes:Array<{path:string;kind:string}>;files:Array<{path:string;content:string|null}>};
+	let workspace = $state<WorkspaceReview | null>(null);
+	let commitMessage = $state('');
+	let reviewed = $state(false);
+	let publishResult = $state('');
+	function readableFile(content:string | null):string {
+		if (content === null) return '(deleted)';
+		try {
+			const bytes = Uint8Array.from(atob(content), c => c.charCodeAt(0));
+			if (bytes.includes(0)) return '(binary file: inspect separately before publishing)';
+			return new TextDecoder('utf-8', {fatal:true}).decode(bytes);
+		} catch { return '(binary file: inspect separately before publishing)'; }
+	}
 	async function inspectWorkspace() {
-		busy = true; message = ''; workspace = null;
+		busy = true; message = ''; workspace = null; reviewed = false; publishResult = '';
 		try {
 			const response = await fetch(`/api/kitchen/${appId}/github/workspace`);
-			const result = await response.json() as {message?:string;repository:string;branch:string;remoteChanged:boolean;changes:Array<{path:string;kind:string}>};
+			const result = await response.json() as WorkspaceReview & {message?:string};
 			if (!response.ok) throw new Error(result.message ?? 'Could not compare the workspace.');
 			workspace = result;
 		} catch (error) { message = error instanceof Error ? error.message : 'Could not compare the workspace.'; }
+		finally { busy = false; }
+	}
+	async function publishWorkspace() {
+		if (!workspace || !reviewed || workspace.remoteChanged || !commitMessage.trim()) return;
+		busy = true; message = ''; publishResult = '';
+		try {
+			const response = await fetch(`/api/kitchen/${appId}/github/workspace`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({reviewHash:workspace.reviewHash,message:commitMessage})});
+			const result = await response.json() as {message?:string;sha?:string;published?:boolean};
+			if (!response.ok) throw new Error(result.message ?? 'GitHub publish failed.');
+			publishResult = `${result.message ?? 'Published.'}${result.sha ? ` Commit ${result.sha}.` : ''}`;
+			workspace = null; reviewed = false;
+		} catch (error) { message = error instanceof Error ? error.message : 'GitHub publish failed.'; }
 		finally { busy = false; }
 	}
 	async function createBranch() {
@@ -89,8 +113,17 @@
 		<p>{workspace.repository} · {workspace.branch}</p>
 		{#if workspace.remoteChanged}<p class="text-amber-700">The remote branch has changed since import. Review it before publishing.</p>{/if}
 		{#if workspace.changes.length}<ul>{#each workspace.changes as change}<li>{change.kind}: {change.path}</li>{/each}</ul>{:else}<p>No source changes detected.</p>{/if}
-		<p>This comparison excludes generated files and does not push changes.</p>
+		<p>This comparison excludes generated files. Secret-looking filenames are rejected, but content is not automatically checked for credentials. Review each file before publishing.</p>
+		{#each workspace.files as file}
+			<details><summary>{file.path}</summary><pre class="max-h-48 overflow-auto whitespace-pre-wrap break-all">{readableFile(file.content)}</pre></details>
+		{/each}
+		{#if workspace.changes.length && !workspace.remoteChanged}
+			<label class="block">Commit message <input class="w-full rounded border p-1" bind:value={commitMessage} maxlength="256" disabled={busy} /></label>
+			<label class="block"><input type="checkbox" bind:checked={reviewed} disabled={busy} /> I reviewed the changes and checked for secrets, including any binary files.</label>
+			<button type="button" onclick={publishWorkspace} disabled={busy || !reviewed || !commitMessage.trim()} class="rounded border px-2 py-1 disabled:opacity-50">Commit and push to GitHub</button>
+		{/if}
 	{/if}
+	{#if publishResult}<p>{publishResult}</p>{/if}
 	{#if repositories}
 		<label class="block">Repository
 			<select class="w-full rounded border p-1" bind:value={selected} disabled={busy} onchange={() => { branches = null; branch = ''; pullRequest = null; targetBranch = repositories?.find((repo) => repo.fullName === selected)?.defaultBranch ?? ''; if (selected) load(selected); }}>

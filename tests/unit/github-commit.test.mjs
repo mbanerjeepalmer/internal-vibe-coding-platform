@@ -10,7 +10,7 @@ test('commits selected files onto expected head and performs non-forced ref upda
   assert.equal(options.redirect,'error');
   switch(calls.length){case 1:return Response.json({object:{sha:head}});case 2:return Response.json({tree:{sha:tree}});case 3:return Response.json({sha:blob});case 4:return Response.json({sha:nextTree});case 5:return Response.json({sha:commit});case 6:return Response.json({object:{sha:commit}});default:throw Error('unexpected request');}
  });
- assert.deepEqual(result,{sha:commit});assert.deepEqual(calls[3].body,{base_tree:tree,tree:[{path:'src/app.ts',mode:'100644',type:'blob',sha:blob},{path:'old.txt',mode:'100644',type:'blob',sha:null}]});
+ assert.deepEqual(result,{sha:commit,tree:nextTree});assert.deepEqual(calls[3].body,{base_tree:tree,tree:[{path:'src/app.ts',mode:'100644',type:'blob',sha:blob},{path:'old.txt',mode:'100644',type:'blob',sha:null}]});
  assert.deepEqual(calls[4].body.parents,[head]);assert.deepEqual(calls[5].body,{sha:commit,force:false});assert.match(calls[5].url,/feature\/test$/);
 });
 test('stale branch aborts before creating objects; rejected update never retries forced', async()=>{

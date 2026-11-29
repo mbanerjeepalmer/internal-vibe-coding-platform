@@ -41,7 +41,7 @@ export function validateGitHubCommit(input: GitHubCommitInput): void {
  * user intent to publish. Token and GitHub operations stay outside agent sandbox.
  * Ref updates are never forced; a competing update fails instead of being overwritten.
  */
-export async function publishGitHubChanges(input: GitHubCommitInput, token: string, request: typeof fetch = fetch): Promise<{sha: string}> {
+export async function publishGitHubChanges(input: GitHubCommitInput, token: string, request: typeof fetch = fetch): Promise<{sha: string; tree: string}> {
  validateGitHubCommit(input);
  if (!token || /[\r\n]/.test(token)) throw new Error('Invalid GitHub token.');
  const [owner, repo] = input.repository.split('/');
@@ -76,5 +76,5 @@ export async function publishGitHubChanges(input: GitHubCommitInput, token: stri
  const commit = await api('/git/commits', 'POST', { message: input.message.trim(), tree: tree.sha, parents: [input.expectedHead] });
  if (!oid(commit.sha)) throw new Error('GitHub returned an invalid commit.');
  await api(`/git/refs/heads/${input.branch.split('/').map(encodeURIComponent).join('/')}`, 'PATCH', { sha: commit.sha, force: false });
- return { sha: commit.sha };
+ return { sha: commit.sha, tree: tree.sha };
 }
