@@ -3,6 +3,7 @@
 	import ChatMessage from '$lib/components/ChatMessage.svelte';
 	import ToolCall from '$lib/components/ToolCall.svelte';
 	import Composer from '$lib/components/Composer.svelte';
+	import FilesPanel from '$lib/components/FilesPanel.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
 	import { renderMarkdown } from '$lib/markdown';
@@ -10,7 +11,7 @@
 
 	let { data }: { data: PageData } = $props();
 
-	const session = new OpencodeSession(data.app.id);
+	const session = new OpencodeSession(data.app.id, data.app.sourceSavedAt);
 	let composerValue = $state('');
 	let ready = $state(false);
 	let initError = $state<string | null>(null);
@@ -39,10 +40,21 @@
 	let requestedSecretValue = $state<Record<string, string>>({});
 	let requestedSecretBusy = $state<string | null>(null);
 	let requestedSecretError = $state<Record<string, string>>({});
+	let accessRules = $state<Array<{ id: string; ruleType: 'email' | 'domain'; value: string }> | null>(null);
+	let accessBusy = $state(false);
+	let accessError = $state<string | null>(null);
+	let accessRuleType = $state<'email' | 'domain'>('email');
+	let accessRuleValue = $state('');
 
 	let panelTab = $state<'timeline' | 'preview' | 'menu'>('timeline');
-	let previewPort = $state('5173');
+	let rightPaneTab = $state<'preview' | 'files'>('preview');
+	let previewPort = $state('8787');
 	let previewSrc = $state<string | null>(null);
+
+	function openFiles() {
+		rightPaneTab = 'files';
+		panelTab = 'preview';
+	}
 
 	$effect(() => {
 		session
@@ -139,13 +151,14 @@
 		const port = Number(previewPort);
 		if (!Number.isInteger(port) || port <= 0) return;
 		previewSrc = `/api/kitchen/${data.app.id}/preview/${port}/`;
+		rightPaneTab = 'preview';
 		panelTab = 'preview';
 	}
 
 	function startDevServer() {
-		const port = Number(previewPort) || 5173;
+		const port = Number(previewPort) || 8787;
 		session.sendPrompt(
-			`Start this project's dev server on port ${port} (for example \`npm run dev\`, adjusted for this project's stack) and keep it running in the background so the Preview panel can reach it. Reply once it's up so I know to open the preview.`
+			`Start this project's dev server on port ${port} (\`npx wrangler dev --port ${port} --ip 0.0.0.0\`, or the equivalent for whatever this project's stack is if you've changed it away from Workers) and keep it running in the background so the Preview panel can reach it. Reply once it's up so I know to open the preview.`
 		);
 		panelTab = 'timeline';
 	}
@@ -238,6 +251,45 @@
 			requestedSecretError = { ...requestedSecretError, [itemId]: err instanceof Error ? err.message : String(err) };
 		} finally { requestedSecretBusy = null; }
 	}
+
+	async function loadAccessRules() {
+		accessBusy = true;
+		accessError = null;
+		try {
+			const response = await fetch(`/api/kitchen/${data.app.id}/access-rules`);
+			if (!response.ok) throw new Error(await response.text());
+			accessRules = await response.json();
+		} catch (err) {
+			accessError = err instanceof Error ? err.message : String(err);
+		} finally { accessBusy = false; }
+	}
+
+	async function addAccessRule() {
+		accessBusy = true;
+		accessError = null;
+		try {
+			const response = await fetch(`/api/kitchen/${data.app.id}/access-rules`, {
+				method: 'POST', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ ruleType: accessRuleType, value: accessRuleValue.trim() })
+			});
+			if (!response.ok) throw new Error(await response.text());
+			accessRuleValue = '';
+			await loadAccessRules();
+		} catch (err) { accessError = err instanceof Error ? err.message : String(err); accessBusy = false; }
+	}
+
+	async function removeAccessRule(ruleId: string) {
+		accessBusy = true;
+		accessError = null;
+		try {
+			const response = await fetch(`/api/kitchen/${data.app.id}/access-rules`, {
+				method: 'DELETE', headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({ ruleId })
+			});
+			if (!response.ok) throw new Error(await response.text());
+			await loadAccessRules();
+		} catch (err) { accessError = err instanceof Error ? err.message : String(err); accessBusy = false; }
+	}
 </script>
 
 <div class="flex h-screen flex-col overflow-hidden">
@@ -261,10 +313,23 @@
 		>
 		<button
 			type="button"
-			onclick={() => (panelTab = 'preview')}
-			class="rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium {panelTab === 'preview'
+			onclick={() => {
+				rightPaneTab = 'preview';
+				panelTab = 'preview';
+			}}
+			class="rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium {panelTab === 'preview' &&
+			rightPaneTab === 'preview'
 				? 'border-blue-600 text-blue-700'
 				: 'border-transparent text-slate-500'}">Preview</button
+		>
+		<button
+			type="button"
+			data-testid="mobile-files-tab"
+			onclick={openFiles}
+			class="rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium {panelTab === 'preview' &&
+			rightPaneTab === 'files'
+				? 'border-blue-600 text-blue-700'
+				: 'border-transparent text-slate-500'}">Files</button
 		>
 		<button
 			type="button"
@@ -407,6 +472,25 @@
 
 				<button
 					type="button"
+					data-testid="save-source"
+					onclick={() => session.saveSource()}
+					disabled={session.savingSource || session.destroyed}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+				>
+					{session.savingSource ? 'Saving…' : '💾 Save source now'}
+				</button>
+				<p class="px-0.5 text-[11px] text-slate-400">
+					{#if session.sourceSaveError}
+						<span class="text-red-600">{session.sourceSaveError}</span>
+					{:else if session.sourceSavedAt}
+						Source saved {new Date(session.sourceSavedAt).toLocaleString()}
+					{:else}
+						Source not saved yet — also saved automatically on deploy and before the sandbox is destroyed.
+					{/if}
+				</p>
+
+				<button
+					type="button"
 					data-testid="deploy-project"
 					onclick={() => session.deploy()}
 					disabled={session.deploying || session.destroyed}
@@ -465,6 +549,52 @@
 						{/if}
 					</div>
 				{/if}
+
+				<button
+					type="button"
+					onclick={loadAccessRules}
+					disabled={accessBusy}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+				>
+					🔒 App access
+					<span class="mt-0.5 block font-normal text-slate-500">Restrict who can use this deployed app</span>
+				</button>
+				{#if accessRules}
+					<div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600">
+						{#if !session.deployed}
+							<p>Deploy this app at least once before configuring access rules.</p>
+						{:else}
+							<p>
+								{accessRules.length
+									? 'Restricted — only these people can use the deployed app. Kitchen members always have access.'
+									: 'Anyone with the link can use this app. Add a rule below to restrict access.'}
+							</p>
+							<div class="space-y-1">
+								{#each accessRules as rule (rule.id)}
+									<div class="flex justify-between gap-1">
+										<span class="truncate">{rule.ruleType === 'domain' ? `@${rule.value}` : rule.value}</span>
+										<button type="button" onclick={() => removeAccessRule(rule.id)} class="text-red-700 underline">Revoke</button>
+									</div>
+								{/each}
+								{#if !accessRules.length}<p>None yet.</p>{/if}
+							</div>
+							<form class="space-y-1" onsubmit={(event) => { event.preventDefault(); addAccessRule(); }}>
+								<select bind:value={accessRuleType} class="w-full rounded border border-slate-200 px-1 py-1">
+									<option value="email">Email address</option>
+									<option value="domain">Email domain</option>
+								</select>
+								<input
+									bind:value={accessRuleValue}
+									placeholder={accessRuleType === 'email' ? 'person@example.com' : 'example.com'}
+									class="w-full rounded border border-slate-200 px-1 py-1"
+								/>
+								<button disabled={accessBusy || !accessRuleValue.trim()} class="w-full rounded bg-slate-800 px-2 py-1 text-white">Add rule</button>
+							</form>
+							<p class="text-slate-400">Changes apply immediately — no redeploy needed.</p>
+						{/if}
+					</div>
+				{/if}
+				{#if accessError}<p class="text-[11px] text-red-600">{accessError}</p>{/if}
 
 				<button
 					type="button"
@@ -638,47 +768,70 @@
 				? '!flex'
 				: ''}"
 		>
-			<div class="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
-				<span class="text-xs font-medium text-slate-500">Preview port</span>
-				<input
-					bind:value={previewPort}
-					data-testid="preview-port-input"
-					class="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
-				/>
+			<div class="flex items-center gap-1 border-b border-slate-200 bg-white px-3 pt-2">
 				<button
 					type="button"
-					data-testid="open-preview"
-					onclick={openPreview}
-					class="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
-					>Open</button
+					data-testid="right-pane-preview-tab"
+					onclick={() => (rightPaneTab = 'preview')}
+					class="rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium {rightPaneTab === 'preview'
+						? 'border-blue-600 text-blue-700'
+						: 'border-transparent text-slate-500'}">Preview</button
+				>
+				<button
+					type="button"
+					data-testid="right-pane-files-tab"
+					onclick={() => (rightPaneTab = 'files')}
+					class="rounded-t-md border-b-2 px-3 py-1.5 text-xs font-medium {rightPaneTab === 'files'
+						? 'border-blue-600 text-blue-700'
+						: 'border-transparent text-slate-500'}">Files</button
 				>
 			</div>
-			<div class="flex flex-1 items-center justify-center">
-				{#if previewSrc}
-					<iframe
-						src={previewSrc}
-						title="Sandbox preview"
-						data-testid="preview-frame"
-						class="h-full w-full border-0"
-					></iframe>
-				{:else}
-					<div class="flex max-w-xs flex-col items-center gap-3 px-4 text-center">
-						<p class="text-sm text-slate-400">
-							Nothing's running on port {previewPort || '5173'} yet. Ask the agent to start a dev
-							server, then hit Open.
-						</p>
-						<button
-							type="button"
-							data-testid="start-dev-server"
-							onclick={startDevServer}
-							disabled={!ready}
-							class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
-						>
-							▶️ Ask agent to start dev server
-						</button>
-					</div>
-				{/if}
-			</div>
+
+			{#if rightPaneTab === 'files'}
+				<FilesPanel appId={data.app.id} />
+			{:else}
+				<div class="flex items-center gap-2 border-b border-slate-200 bg-white px-3 py-2">
+					<span class="text-xs font-medium text-slate-500">Preview port</span>
+					<input
+						bind:value={previewPort}
+						data-testid="preview-port-input"
+						class="w-20 rounded border border-slate-300 px-2 py-1 text-xs"
+					/>
+					<button
+						type="button"
+						data-testid="open-preview"
+						onclick={openPreview}
+						class="rounded-md bg-slate-900 px-2.5 py-1 text-xs font-medium text-white hover:bg-slate-800"
+						>Open</button
+					>
+				</div>
+				<div class="flex flex-1 items-center justify-center">
+					{#if previewSrc}
+						<iframe
+							src={previewSrc}
+							title="Sandbox preview"
+							data-testid="preview-frame"
+							class="h-full w-full border-0"
+						></iframe>
+					{:else}
+						<div class="flex max-w-xs flex-col items-center gap-3 px-4 text-center">
+							<p class="text-sm text-slate-400">
+								Nothing's running on port {previewPort || '8787'} yet. Ask the agent to start a dev
+								server, then hit Open.
+							</p>
+							<button
+								type="button"
+								data-testid="start-dev-server"
+								onclick={startDevServer}
+								disabled={!ready}
+								class="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+							>
+								▶️ Ask agent to start dev server
+							</button>
+						</div>
+					{/if}
+				</div>
+			{/if}
 		</section>
 	</div>
 </div>
