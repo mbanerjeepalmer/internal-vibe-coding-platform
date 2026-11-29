@@ -6,7 +6,7 @@ export type GitHubCommitInput = { repository: string; branch: string; expectedHe
 const oid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
 
 /** Block secret-bearing names and git internals at any depth. This is not a secret scanner. */
-function safePath(path: string): boolean {
+export function safePath(path: string): boolean {
  if (!path || path.length > 512 || path.startsWith('/') || /[\x00-\x1f\x7f\\]/.test(path)) return false;
  const parts = path.split('/');
  return parts.every(p => p !== '' && p !== '.' && p !== '..' && p.toLowerCase() !== '.git' &&

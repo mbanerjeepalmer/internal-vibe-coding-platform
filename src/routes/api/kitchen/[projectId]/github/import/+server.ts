@@ -6,6 +6,8 @@ import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 import { saveAppSource } from '$lib/server/app-source';
 import { markSourceSaved } from '$lib/server/control-plane';
+import { insertGitHubBinding } from '$lib/server/github-binding';
+import { validBranch } from '$lib/server/github-pull-request';
 
 const MAX_ARCHIVE = 20 * 1024 * 1024;
 
@@ -36,11 +38,13 @@ export const POST: RequestHandler = async (event) => {
 	if (app.role !== 'head_chef') throw error(403, 'Only a Head Chef can import from GitHub.');
 	const bucket = event.platform?.env.APP_SOURCE;
 	if (!bucket) throw error(503, 'Source persistence is required before importing.');
+	const existing = await db.prepare('SELECT app_id FROM app_github_bindings WHERE app_id = ?').bind(app.id).first();
+	if (existing) throw error(409, 'This app already has a GitHub binding. Replacing it is not yet supported.');
 	const body = await event.request.json() as { repository?: unknown; branch?: unknown };
 	const repository = typeof body.repository === 'string' ? body.repository : '';
 	const branch = typeof body.branch === 'string' ? body.branch : '';
 	if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9_.-]{1,100}$/.test(repository)) throw error(400, 'Invalid repository.');
-	if (!branch || branch.length > 200 || /[\x00-\x1f\x7f]/.test(branch)) throw error(400, 'Invalid branch.');
+	if (!validBranch(branch)) throw error(400, 'Invalid branch.');
 	const tokenRow = await db.prepare("SELECT agent_visible AS agentVisible FROM secrets WHERE kitchen_id = ? AND name = 'GITHUB_TOKEN'")
 		.bind(app.kitchenId).first<{ agentVisible: number }>();
 	if (!tokenRow || tokenRow.agentVisible) throw error(400, 'Set a Kitchen GITHUB_TOKEN with agent access turned off.');
@@ -51,8 +55,10 @@ export const POST: RequestHandler = async (event) => {
 	const headers = { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json', 'User-Agent': 'vibe-kitchen', 'X-GitHub-Api-Version': '2022-11-28' };
 	const commitResponse = await fetch(`${apiBase}/commits/${encodeURIComponent(branch)}`, { headers, redirect: 'error' });
 	if (!commitResponse.ok) throw error(502, `GitHub could not resolve the branch (${commitResponse.status}).`);
-	const commit = await commitResponse.json() as { sha?: unknown };
+	const commit = await commitResponse.json() as { sha?: unknown; commit?: { tree?: { sha?: unknown } } };
 	if (typeof commit.sha !== 'string' || !/^[a-f0-9]{40}$/.test(commit.sha)) throw error(502, 'GitHub returned an invalid commit.');
+	const treeSha = commit.commit?.tree?.sha;
+	if (typeof treeSha !== 'string' || !/^[a-f0-9]{40}$/.test(treeSha)) throw error(502, 'GitHub returned an invalid commit tree.');
 	// The API redirects archives to codeload. Never forward the token to the
 	// redirect target, or let an arbitrary redirect select a host.
 	const archiveResponse = await fetch(`${apiBase}/tarball/${commit.sha}`, { headers, redirect: 'manual' });
@@ -83,5 +89,10 @@ export const POST: RequestHandler = async (event) => {
 	if (result.exitCode !== 0) throw error(422, 'Import failed: the archive was unsafe, too large, or the sandbox has no Python 3.');
 	try { await saveAppSource(bucket, app.id, provider); await markSourceSaved(db, app.id); }
 	catch { return json({ imported: true, saved: false, directory, commit: commit.sha, message: 'Imported files are in the sandbox, but the source snapshot failed. Save the app before closing the sandbox.' }, { status: 202 }); }
-	return json({ imported: true, saved: true, directory, commit: commit.sha });
+	// Persist the original base only after the source snapshot was saved. This
+	// is metadata for future comparison, not a claim that this folder is a Git
+	// checkout. INSERT rejects simultaneous or replacement imports.
+	try { await insertGitHubBinding(db, { appId: app.id, repository, branch, baseCommit: commit.sha, baseTree: treeSha, directory }); }
+	catch { return json({ imported: true, saved: true, bound: false, directory, commit: commit.sha, message: 'The source was saved, but its GitHub binding could not be recorded. Do not use it for syncing.' }, { status: 202 }); }
+	return json({ imported: true, saved: true, bound: true, directory, commit: commit.sha });
 };
