@@ -62,4 +62,22 @@ export class KitchenPiHarness extends DurableObject<Env> {
     const result = await this.harness.wait(receipt.operationId);
     return { accepted: receipt.accepted, status: result.status, text: result.text };
   }
+
+  /** These methods must only be called through an app-authorised route. */
+  async messages(appId: string) {
+    await this.assertApp(appId);
+    return this.harness.messages();
+  }
+
+  async abort(operationId: string, appId: string) {
+    if (!/^[a-zA-Z0-9_-]{1,128}$/.test(operationId)) throw new Error('Invalid operation ID.');
+    await this.assertApp(appId);
+    return this.harness.abort({ operationId });
+  }
+
+  private async assertApp(appId: string) {
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appId)) throw new Error('Invalid app.');
+    const stored = await this.ctx.storage.get<string>('kitchenAppId');
+    if (!stored || stored !== appId.toLowerCase()) throw new Error('App identity mismatch.');
+  }
 }
