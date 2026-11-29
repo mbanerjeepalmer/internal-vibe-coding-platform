@@ -4,6 +4,28 @@
 		<meta charset="utf-8" />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
 		<meta name="text-scale" content="scale" />
+		<script>
+			// Self-heal a failed load of SvelteKit's own entry chunk. Reproduced
+			// live: a browser tab open across a deploy (or hitting a transient
+			// edge/cache hiccup on a hashed `_app/immutable/...` path) got a 404
+			// on `start.<hash>.js` and never recovered — the app never boots, so
+			// no app-level code ever runs to catch it. One bounded reload (guarded
+			// by sessionStorage so a genuinely-missing asset doesn't reload
+			// forever) is enough: a reload re-fetches the current HTML, which
+			// references whatever chunk hashes are actually live right now.
+			window.addEventListener(
+				'error',
+				(event) => {
+					const src = event.target && event.target.src;
+					if (!src || !src.includes('/_app/immutable/')) return;
+					const key = 'vibe:asset-reload-attempted';
+					if (sessionStorage.getItem(key)) return;
+					sessionStorage.setItem(key, '1');
+					location.reload();
+				},
+				true
+			);
+		</script>
 		%sveltekit.head%
 	</head>
 	<body data-sveltekit-preload-data="hover">
