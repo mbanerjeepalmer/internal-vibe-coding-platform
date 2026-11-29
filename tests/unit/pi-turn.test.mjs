@@ -6,7 +6,7 @@ test('routes to the server-selected app and preserves the idempotency key', asyn
   const calls = [];
   const namespace = { getByName(name) { calls.push(name); return { submit: async (...args) => { calls.push(args); return { status: 'done' }; } }; } };
   const result = await submitPiTurn({ namespace, appId: app, prompt: 'hello', operationId: 'request_1', session: 'other-app' });
-  assert.deepEqual(calls, [app, ['hello', 'request_1']]);
+  assert.deepEqual(calls, [app, ['hello', 'request_1', app]]);
   assert.equal(result.status, 'done');
 });
 test('fails closed when backend or inputs are invalid', async () => {

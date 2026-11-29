@@ -15,6 +15,11 @@
 	},
 	"dependencies": {
 		"@daytona/sdk": "^0.207.0",
+		"@earendil-works/chord": "1.6.0",
+		"@earendil-works/pi-ai": "1.6.0",
+		"@earendil-works/pi-durable": "1.6.0",
+		"@earendil-works/pi-schema": "1.6.0",
+		"agents": "0.34.0",
 		"better-auth": "^1.7.2",
 		"resend": "^6.25.0"
 	},
@@ -25,6 +30,7 @@
 		"@sveltejs/vite-plugin-svelte": "^7.1.2",
 		"@tailwindcss/vite": "^4.3.0",
 		"@types/node": "^26.4.0",
+		"esbuild": "0.28.2",
 		"svelte": "^5.56.1",
 		"svelte-check": "^4.6.0",
 		"tailwindcss": "^4.3.0",

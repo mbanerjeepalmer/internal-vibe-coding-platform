@@ -16,6 +16,10 @@ declare global {
 		CLOUDFLARE_ACCOUNT_ID: string;
 		/** Independent AES-GCM key material for control-plane secret ciphertext. */
 		SECRET_ENCRYPTION_KEY?: string;
+		/** Optional bindings for the experimental Pi backend. */
+		AI: Ai;
+		PI_MODEL?: string;
+		PI_SANDBOX?: { getByName(appId: string): { execute(command: string): Promise<{ exitCode: number; output: string }> } };
 	}
 
 	namespace App {

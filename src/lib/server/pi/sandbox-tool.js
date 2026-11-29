@@ -17,7 +17,7 @@ export function createSandboxCommandTool({ projectId, provider, schema }) {
     parameters: schema,
     // A process may have completed an external side effect just before a
     // crash. Pi must not automatically replay it on recovery.
-    replay: 'unsafe',
+    replay: /** @type {const} */ ('unsafe'),
     async execute(/** @type {{command: string}} */ { command }) {
       if (typeof command !== 'string' || !command.trim() || command.length > 16000) {
         throw new Error('Command must be between 1 and 16000 characters.');
@@ -27,7 +27,7 @@ export function createSandboxCommandTool({ projectId, provider, schema }) {
       const limit = 16000;
       const truncated = output.length > limit;
       const text = `${truncated ? '[Earlier output omitted]\n' : ''}${output.slice(-limit)}\nExit code: ${result.exitCode}`;
-      return { output: [{ type: 'text', text }] };
+      return { output: [{ type: /** @type {const} */ ('text'), text }] };
     }
   };
 }

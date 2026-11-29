@@ -1,0 +1,9 @@
+{
+  "name": "vibe-pi-dry-run-only",
+  "main": "worker.ts",
+  "compatibility_date": "2026-08-30",
+  "compatibility_flags": ["nodejs_compat"],
+  "ai": { "binding": "AI" },
+  "durable_objects": { "bindings": [{ "name": "PI_HARNESS", "class_name": "KitchenPiHarness" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["KitchenPiHarness"] }]
+}

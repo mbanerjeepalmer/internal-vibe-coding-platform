@@ -6,7 +6,7 @@
  * The backend must implement submit(prompt, operationId) idempotently and
  * return an immediately usable JSON result. This transport is intentionally
  * independent of OpenCode's session IDs and event schema.
- * @param {{ namespace?: {getByName(name: string): {submit(prompt: string, operationId: string): Promise<any>}}, appId: string, prompt: string, operationId: string }} options
+ * @param {{ namespace?: {getByName(name: string): {submit(prompt: string, operationId: string, appId: string): Promise<any>}}, appId: string, prompt: string, operationId: string }} options
  */
 export async function submitPiTurn({ namespace, appId, prompt, operationId }) {
   if (!namespace || typeof namespace.getByName !== 'function') throw new Error('Pi Durable backend is not configured.');
@@ -17,5 +17,5 @@ export async function submitPiTurn({ namespace, appId, prompt, operationId }) {
   if (typeof operationId !== 'string' || !/^[a-zA-Z0-9_-]{1,128}$/.test(operationId)) throw new TypeError('Invalid operation id.');
   const stub = namespace.getByName(appId.toLowerCase());
   if (!stub || typeof stub.submit !== 'function') throw new Error('Pi Durable backend is unavailable.');
-  return stub.submit(prompt, operationId);
+  return stub.submit(prompt, operationId, appId.toLowerCase());
 }

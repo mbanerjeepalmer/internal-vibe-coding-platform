@@ -6,7 +6,7 @@ import { submitPiTurn } from '$lib/server/pi/turn.js';
 /** Experimental Pi transport. It is unavailable until PI_HARNESS is configured. */
 export const POST: RequestHandler = async (event) => {
   const { app } = await requireAppAccess(event);
-  const namespace = (event.platform?.env as unknown as { PI_HARNESS?: { getByName(name: string): { submit(prompt: string, operationId: string): Promise<unknown> } } } | undefined)?.PI_HARNESS;
+  const namespace = (event.platform?.env as unknown as { PI_HARNESS?: { getByName(name: string): { submit(prompt: string, operationId: string, appId: string): Promise<unknown> } } } | undefined)?.PI_HARNESS;
   if (!namespace) return json({ error: 'Pi Durable backend is not configured.' }, { status: 503 });
   let body: unknown;
   try {
