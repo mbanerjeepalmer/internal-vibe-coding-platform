@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, rm, symlink, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -70,7 +70,26 @@ test('snapshot restore rejects traversal and symlink destinations', async () => 
     const run = (name) => spawnSync('python3', ['-c', script.replaceAll('/workspace/project', project)], { input: JSON.stringify({ action: 'restore', data: build(name) }), encoding: 'utf8' });
     assert.notEqual(run('../outside/evil').status, 0);
     assert.notEqual(run('escape/evil').status, 0);
+    await unlink(join(project, 'escape'));
+    await writeFile(join(project, 'existing'), 'preserve');
+    assert.notEqual(run('nested/good').status, 0);
+    assert.equal(await readFile(join(project, 'existing'), 'utf8'), 'preserve');
+    await unlink(join(project, 'existing'));
     assert.equal(run('nested/good').status, 0);
     assert.equal(await readFile(join(project, 'nested', 'good'), 'utf8'), 'x');
+  } finally { await rm(temp, { recursive: true, force: true }); }
+});
+
+test('kitchen guidance is updated, scoped, and stale selections removed', async () => {
+  const temp = await mkdtemp(join(tmpdir(), 'vibe-cf-guidance-'));
+  const project = join(temp, 'project');
+  await mkdir(project);
+  try {
+    const run = (guidance, skills) => spawnSync('python3', ['-c', script.replaceAll('/workspace/project', project)], { input: JSON.stringify({ action: 'guidance', guidance, skills }), encoding: 'utf8' });
+    assert.equal(run('Use plain English', [{ id: 'test', content: 'first' }]).status, 0);
+    assert.match(await readFile(join(project, '.opencode/skills/general-guidance/SKILL.md'), 'utf8'), /Use plain English/);
+    assert.equal(await readFile(join(project, '.opencode/skills/kitchen-test/SKILL.md'), 'utf8'), 'first');
+    assert.equal(run('New guidance', []).status, 0);
+    await assert.rejects(readFile(join(project, '.opencode/skills/kitchen-test/SKILL.md')));
   } finally { await rm(temp, { recursive: true, force: true }); }
 });

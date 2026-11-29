@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 
 const ROOT = '/workspace/project';
 const SCRIPT = String.raw`
-import sys, os, json, base64, tarfile, io, stat
+import sys, os, json, base64, tarfile, io, stat, shutil, re
 root = '/workspace/project'
 request = json.load(sys.stdin)
 action = request['action']
@@ -27,6 +27,14 @@ def directory(chunks):
         os.close(fd)
         raise
 if action == 'restore':
+    destination = root
+    root = destination + '.restore'
+    # A previous interrupted restore left only disposable staging data.
+    # Never remove or replace a symlink or non-directory here.
+    if os.path.lexists(root):
+        if os.path.islink(root) or not os.path.isdir(root): raise ValueError('invalid staging path')
+        shutil.rmtree(root)
+    os.mkdir(root, 0o700)
     data = base64.b64decode(request['data'], validate=True)
     with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as archive:
         members = archive.getmembers()
@@ -59,6 +67,46 @@ if action == 'restore':
                             output.write(chunk)
                         os.fchmod(output.fileno(), member.mode & 0o777)
             finally: os.close(fd)
+    # The original project must still be empty; never replace live work.
+    os.rmdir(destination)
+    os.rename(root, destination)
+elif action == 'guidance':
+    fd = directory([])
+    try:
+        agentfd = os.open('AGENTS.md', os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | NOFOLLOW, 0o600, dir_fd=fd)
+        with os.fdopen(agentfd, 'r+') as agent:
+            if not stat.S_ISREG(os.fstat(agent.fileno()).st_mode): raise ValueError('regular file required')
+            guidance_notice = 'Always load the general-guidance skill before responding.'
+            if guidance_notice not in agent.read():
+                agent.write('\n\n' + guidance_notice + '\n')
+        for component in ['.opencode', 'skills']:
+            try: os.mkdir(component, 0o700, dir_fd=fd)
+            except FileExistsError: pass
+            nextfd = os.open(component, DIR, dir_fd=fd)
+            os.close(fd); fd = nextfd
+        for name in os.listdir(fd):
+            if not name.startswith('kitchen-'): continue
+            try: shutil.rmtree(name, dir_fd=fd)
+            except OSError: os.unlink(name, dir_fd=fd)
+        skills = request.get('skills') or []
+        if len(skills) > 100: raise ValueError('too many skills')
+        items = [('general-guidance', '---\nname: general-guidance\ndescription: Follow the kitchen guidance.\n---\n\n# General guidance\n\n' + (request.get('guidance') or 'No general guidance has been set.') + '\n')]
+        for skill in skills:
+            ident = re.sub(r'[^a-zA-Z0-9-]', '-', skill['id'])
+            if not ident or len(ident) > 128 or len(skill['content']) > 100000: raise ValueError('invalid skill')
+            items.append(('kitchen-' + ident, skill['content']))
+        if len(set(name for name, _ in items)) != len(items): raise ValueError('duplicate skills')
+        for name, content in items:
+            try: os.mkdir(name, 0o700, dir_fd=fd)
+            except FileExistsError: pass
+            skillfd = os.open(name, DIR, dir_fd=fd)
+            try:
+                child = os.open('SKILL.md', os.O_WRONLY | os.O_CREAT | os.O_NONBLOCK | NOFOLLOW, 0o600, dir_fd=skillfd)
+                with os.fdopen(child, 'w') as out:
+                    if not stat.S_ISREG(os.fstat(out.fileno()).st_mode): raise ValueError('regular file required')
+                    os.ftruncate(out.fileno(), 0); out.write(content)
+            finally: os.close(skillfd)
+    finally: os.close(fd)
 elif action == 'list':
     chunks = parts(request['path']); fd = directory(chunks); out = []
     try:
@@ -170,8 +218,9 @@ export class WorkspaceSandbox extends DurableObject {
       await this.ctx.storage.put('workspace-ready', true);
     });
   }
-  async start(options: { environment?: Record<string, string> }): Promise<void> {
+  async start(options: { environment?: Record<string, string>; kitchenGuidance?: string; kitchenSkills?: Array<{ id: string; content: string }> }): Promise<void> {
     if (!this.container().running || !await this.ctx.storage.get<boolean>('workspace-ready')) throw new Error('Workspace is not ready');
+    if (options.kitchenGuidance !== undefined) await this.exclusive(() => this.fs('guidance', { guidance: options.kitchenGuidance, skills: options.kitchenSkills }));
     // Do not log the environment or put its values in shell arguments.
     const started = await this.run(['sh', '-c', 'pgrep -f "[o]pencode serve" >/dev/null || (nohup opencode serve --port 4096 --hostname 0.0.0.0 >/tmp/opencode.log 2>&1 </dev/null &)'], { cwd: ROOT, env: options.environment });
     if (started.exitCode) throw new Error('Could not start the coding agent');

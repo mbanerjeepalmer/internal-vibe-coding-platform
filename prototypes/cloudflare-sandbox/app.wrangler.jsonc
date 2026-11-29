@@ -1,0 +1,13 @@
+{
+  "name": "vibe-kitchen-local-experiment",
+  "main": "app-worker.ts",
+  "compatibility_date": "2026-11-22",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "assets": { "binding": "ASSETS", "directory": "../../.svelte-kit/cloudflare" },
+  "d1_databases": [{ "binding": "DB", "database_name": "vibe-local-experiment", "database_id": "00000000-0000-0000-0000-000000000001", "migrations_dir": "../../migrations" }],
+  "r2_buckets": [{ "binding": "APP_SOURCE", "bucket_name": "vibe-local-experiment" }],
+  "containers": [{ "class_name": "WorkspaceSandbox", "scheduling_policy": "durable_object", "images": { "agent": { "dockerfile": "./Dockerfile.workspace" } } }],
+  "durable_objects": { "bindings": [{ "name": "CLOUDFLARE_SANDBOX", "class_name": "WorkspaceSandbox" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["WorkspaceSandbox"] }]
+}
