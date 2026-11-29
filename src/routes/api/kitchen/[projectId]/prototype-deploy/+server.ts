@@ -2,7 +2,7 @@ import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { requireAppAccess } from '$lib/server/authz';
 import { prepareStaticAssets } from '$lib/server/trusted-worker-assets';
-import { prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '$lib/server/trusted-worker-upload';
+import { prototypeD1ForApp, prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '$lib/server/trusted-worker-upload';
 
 /**
  * Experimental, prebuilt-module deployment. This endpoint does not build source
@@ -63,9 +63,15 @@ export const POST: RequestHandler = async (event) => {
 	if (!accountId || !apiToken) {
 		return json({ success: false, message: 'Cloudflare deployment credentials are not configured.' }, { status: 503 });
 	}
+	let trustedD1: string | undefined;
 	try {
-		await uploadPrototypeWorker(app.id, artifact, { accountId, apiToken }, fetch, input && typeof input === 'object' && 'assets' in input ? input.assets : undefined);
-		return json({ success: true, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. D1 bindings, migrations and a public URL are not configured by this endpoint.' });
+		trustedD1 = prototypeD1ForApp(app.id, platform?.env.PROTOTYPE_D1_APP_DATABASES);
+	} catch {
+		return json({ success: false, message: 'Prototype database configuration is invalid.' }, { status: 503 });
+	}
+	try {
+		await uploadPrototypeWorker(app.id, artifact, { accountId, apiToken }, fetch, input && typeof input === 'object' && 'assets' in input ? input.assets : undefined, trustedD1);
+		return json({ success: true, workerName: `vibe-prototype-${app.id.toLowerCase()}`, message: 'Prototype Worker uploaded. Only administrator-assigned prototype databases can be bound; migrations and a public URL are not configured by this endpoint.' });
 	} catch {
 		// Never surface provider messages or credential material to the browser.
 		return json({ success: false, message: 'Prototype upload failed. Check the module and Cloudflare deployment configuration.' }, { status: 502 });

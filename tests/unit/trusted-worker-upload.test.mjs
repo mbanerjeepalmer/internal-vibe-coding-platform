@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '../../src/lib/server/trusted-worker-upload.ts';
+import { prototypeD1ForApp, prototypeDeploymentAccess, uploadPrototypeWorker, validateWorkerArtifact } from '../../src/lib/server/trusted-worker-upload.ts';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const creds = { accountId: 'a'.repeat(32), apiToken: 'example-token' };
@@ -82,4 +82,19 @@ test('rejects unsafe asset paths and unknown upload hashes without publishing', 
  await assert.rejects(uploadPrototypeWorker(id,'code',creds,async()=>{called=true;return Response.json({success:true});},{'/../.env':{contentBase64:'YQ==',contentType:'text/plain'}}),/Invalid asset/);
  assert.equal(called,false);
  await assert.rejects(uploadPrototypeWorker(id,'code',creds,async()=>Response.json({success:true,result:{jwt:'token',buckets:[['unknown']]}}),{'/index.html':{contentBase64:'YQ==',contentType:'text/html'}}),/Invalid asset bucket/);
+});
+
+
+test('only admin-configured app database can be attached to a prototype', async () => {
+ const db='22222222-2222-4222-8222-222222222222';
+ const other='33333333-3333-4333-8333-333333333333';
+ assert.equal(prototypeD1ForApp(id, JSON.stringify({[id]:db})),db);
+ assert.equal(prototypeD1ForApp(other, JSON.stringify({[id]:db})),undefined);
+ assert.throws(()=>prototypeD1ForApp(id, JSON.stringify({[id]:db,[other]:db})),/Duplicate/);
+ assert.throws(()=>prototypeD1ForApp(id,'[]'),/Invalid/);
+ await uploadPrototypeWorker(id,'code',creds, async (_url,init)=>{
+  assert.deepEqual(JSON.parse(init.body.get('metadata')).bindings,[{name:'DB',type:'d1',database_id:db}]);
+  return Response.json({success:true});
+ },undefined,db);
+ await assert.rejects(uploadPrototypeWorker(id,'code',creds, async ()=>{ throw Error('must not call'); },undefined,'../../other'),/Invalid trusted D1/);
 });

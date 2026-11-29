@@ -1,5 +1,31 @@
 import { prepareStaticAssets, uploadStaticAssets } from './trusted-worker-assets.ts';
 
+const uuidPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Parse only a platform-admin configured app-to-isolated-D1 allowlist.
+ * Never accept resource IDs from an artifact or an app-controlled sandbox.
+ */
+export function prototypeD1ForApp(appId: string, configured?: string): string | undefined {
+ if (!configured) return undefined;
+ if (!uuidPattern.test(appId) || configured.length > 32768) throw new Error('Invalid prototype D1 configuration.');
+ let parsed: unknown;
+ try { parsed = JSON.parse(configured); } catch { throw new Error('Invalid prototype D1 configuration.'); }
+ if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid prototype D1 configuration.');
+ const owners = new Map<string, string>();
+ let match: string | undefined;
+ for (const [app, db] of Object.entries(parsed)) {
+  if (!uuidPattern.test(app) || typeof db !== 'string' || !uuidPattern.test(db)) throw new Error('Invalid prototype D1 configuration.');
+  const normalApp = app.toLowerCase(), normalDb = db.toLowerCase();
+  if (owners.has(normalDb)) throw new Error('Duplicate prototype D1 assignment.');
+  owners.set(normalDb, normalApp);
+  if (normalApp === appId.toLowerCase()) {
+   if (match !== undefined) throw new Error('Duplicate prototype app assignment.');
+   match = normalDb;
+  }
+ }
+ return match;
+}
+
 /** Check the experimental upload gate before reading artifacts or credentials. */
 export function prototypeDeploymentAccess(role: string, enabled?: string): 403 | 503 | null {
 	if (role !== 'head_chef') return 403;
@@ -39,22 +65,25 @@ export async function uploadPrototypeWorker(
 	artifact: WorkerArtifact | string,
 	credentials: { accountId: string; apiToken: string },
 	request: typeof fetch = fetch,
-	assets?: unknown
+	assets?: unknown,
+	trustedD1DatabaseId?: string
 ): Promise<void> {
 	// Fixed platform-owned name and separate prototype namespace: callers
 	// cannot choose a production worker or override the target via wrangler.
-	if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(appId)) {
+	if (!uuidPattern.test(appId)) {
 		throw new Error('Invalid app ID.');
 	}
 	if (!/^[0-9a-f]{32}$/i.test(credentials.accountId) || !credentials.apiToken) {
 		throw new Error('Invalid Cloudflare credentials.');
 	}
+	if (trustedD1DatabaseId !== undefined && !uuidPattern.test(trustedD1DatabaseId)) throw new Error('Invalid trusted D1 binding.');
 	const validated = validateWorkerArtifact(typeof artifact === 'string' ? { entrypoint: 'worker.js', modules: { 'worker.js': artifact } } : artifact);
 	const script = `vibe-prototype-${appId.toLowerCase()}`;
 	const preparedAssets = assets === undefined ? undefined : await prepareStaticAssets(assets);
 	const completion = preparedAssets ? await uploadStaticAssets(credentials.accountId, script, credentials.apiToken, preparedAssets, request) : undefined;
 	const form = new FormData();
-	const metadata = { main_module: validated.entrypoint, compatibility_date: '2026-08-30', ...(completion ? { assets: { jwt: completion }, bindings: [{ name: 'ASSETS', type: 'assets' }] } : {}) };
+	const bindings = [ ...(completion ? [{ name: 'ASSETS', type: 'assets' }] : []), ...(trustedD1DatabaseId ? [{ name: 'DB', type: 'd1', database_id: trustedD1DatabaseId }] : []) ];
+	const metadata = { main_module: validated.entrypoint, compatibility_date: '2026-08-30', ...(completion ? { assets: { jwt: completion } } : {}), ...(bindings.length ? { bindings } : {}) };
 	form.set('metadata', JSON.stringify(metadata));
 	for (const [name, source] of Object.entries(validated.modules)) {
 		form.set(name, new Blob([source], { type: 'application/javascript+module' }), name);

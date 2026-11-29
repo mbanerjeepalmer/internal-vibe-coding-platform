@@ -18,6 +18,8 @@ declare global {
 		PROTOTYPE_DEPLOY_ENABLED?: string;
 		PROTOTYPE_CLOUDFLARE_ACCOUNT_ID?: string;
 		PROTOTYPE_CLOUDFLARE_API_TOKEN?: string;
+		/** JSON app UUID -> isolated prototype D1 UUID; never project supplied. */
+		PROTOTYPE_D1_APP_DATABASES?: string;
 		/** Independent AES-GCM key material for control-plane secret ciphertext. */
 		SECRET_ENCRYPTION_KEY?: string;
 	}
