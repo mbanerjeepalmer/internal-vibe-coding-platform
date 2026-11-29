@@ -2,8 +2,9 @@
 /** Package *already built* modules and optional assets; never runs repo code.
  * Usage: node scripts/package-prototype-artifact.mjs MODULE_DIR ENTRYPOINT OUTPUT.json [ASSET_DIR]
  */
-import { readdir, readFile, lstat, writeFile } from 'node:fs/promises';
-import { join, relative } from 'node:path';
+import { readdir, open, lstat, writeFile } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { validateWorkerArtifact } from '../src/lib/server/trusted-worker-upload.ts';
 import { prepareStaticAssets } from '../src/lib/server/trusted-worker-assets.ts';
@@ -12,32 +13,55 @@ const MIME = {html:'text/html', css:'text/css', js:'application/javascript', mjs
 
 async function files(root) {
  const result=[];
- async function walk(dir) {
-  for (const entry of await readdir(dir,{withFileTypes:true})) {
-   const path=join(dir,entry.name);
+ // Linux procfs anchors each lookup to an already-open directory, preventing
+ // a renamed ancestor or swapped symlink from redirecting a later lookup.
+ async function walk(handle, prefix) {
+  const base=`/proc/self/fd/${handle.fd}`;
+  for (const entry of await readdir(base,{withFileTypes:true})) {
+   const name=prefix ? `${prefix}/${entry.name}` : entry.name;
+   const childPath=join(base,entry.name);
    if (entry.isSymbolicLink()) throw new Error('Symbolic links are not supported.');
-   if (entry.isDirectory()) await walk(path);
-   else if (entry.isFile()) {
+   if (entry.isDirectory()) {
+    const child=await open(childPath,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+    try { await walk(child,name); } finally { await child.close(); }
+   } else if (entry.isFile()) {
     if (result.length >= 64) throw new Error('Too many files.');
-    const info = await lstat(path);
-    if (info.size > 1_000_000) throw new Error('File too large.');
-    result.push({path,name:relative(root,path).replaceAll('\\\\','/')});
+    const child=await open(childPath,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
+    try {
+     const info=await child.stat();
+     if (!info.isFile() || info.size > 1_000_000) throw new Error('Invalid file or file too large.');
+     const bytes=await child.readFile();
+     if (bytes.length > 1_000_000) throw new Error('File too large.');
+     result.push({name,bytes});
+    } finally { await child.close(); }
    } else throw new Error('Only regular files are supported.');
   }
  }
- await walk(root);
+ const directory=await open(root,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
+ try { await walk(directory,''); } finally { await directory.close(); }
  return result;
+}
+
+/** Final-component symlinks and replacement files are rejected. Ancestor directories
+ * must still reside in a trusted, immutable copy inaccessible to agent processes. */
+export async function readExpectedFile(file) {
+ const handle=await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+ try {
+  const current=await handle.stat();
+  if (!current.isFile() || current.dev !== file.device || current.ino !== file.inode || current.size > 1_000_000) throw new Error('File changed during packaging.');
+  return await handle.readFile();
+ } finally { await handle.close(); }
 }
 
 export async function packageArtifact(modulesDirectory, entrypoint, assetsDirectory) {
  const modules=Object.create(null);
- for (const file of await files(modulesDirectory)) modules[file.name]=await readFile(file.path,'utf8');
+ for (const file of await files(modulesDirectory)) modules[file.name]=file.bytes.toString('utf8');
  const artifact=validateWorkerArtifact({entrypoint,modules});
  if (assetsDirectory) {
   const assets=Object.create(null);
   for (const file of await files(assetsDirectory)) {
    const ext=file.name.includes('.') ? file.name.split('.').at(-1).toLowerCase() : '';
-   assets['/'+file.name]={contentBase64:(await readFile(file.path)).toString('base64'),contentType:MIME[ext] ?? 'application/octet-stream'};
+   assets['/'+file.name]={contentBase64:file.bytes.toString('base64'),contentType:MIME[ext] ?? 'application/octet-stream'};
   }
   await prepareStaticAssets(assets);
   artifact.assets=assets;
