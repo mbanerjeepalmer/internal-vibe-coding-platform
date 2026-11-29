@@ -4,6 +4,8 @@
 // object per App: a gzip tarball of its project directory (see
 // SOURCE_EXPORT_EXCLUDES in opencode/sandbox.ts for what's left out).
 
+import { validateSourceArchive } from './source-lifecycle';
+
 function sourceKey(appId: string) {
 	return `apps/${appId}/source.tar.gz`;
 }
@@ -14,6 +16,8 @@ export async function saveAppSource(
 	provider: { exportSource(id: string): Promise<Uint8Array> }
 ): Promise<{ byteLength: number }> {
 	const bytes = await provider.exportSource(appId);
+	// Never replace a known-good snapshot with one this release cannot restore.
+	await validateSourceArchive(bytes);
 	await bucket.put(sourceKey(appId), bytes);
 	return { byteLength: bytes.byteLength };
 }

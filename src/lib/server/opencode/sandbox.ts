@@ -10,7 +10,7 @@
 import { env } from '$env/dynamic/private';
 import { dev } from '$app/environment';
 import type { Sandbox as DaytonaSandboxHandle } from '@daytona/sdk';
-import { restoreIfNeeded } from '../source-lifecycle';
+import { restoreIfNeeded, validateSourceArchive } from '../source-lifecycle';
 
 export interface Sandbox {
 	projectId: string;
@@ -522,12 +522,15 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 	}
 
 	private async restoreSourceInto(cwd: string, bytes: Uint8Array) {
+		await validateSourceArchive(bytes);
 		const fs = await import('node:fs/promises');
 		const os = await import('node:os');
 		const path = await import('node:path');
 		const { execFile } = await import('node:child_process');
 		const { promisify } = await import('node:util');
 		const run = promisify(execFile);
+		const links = await run('find', [cwd, '-type', 'l', '-print', '-quit']);
+		if (links.stdout.trim()) throw new Error('Cannot restore into a workspace containing symbolic links');
 		const tmpFile = path.join(os.tmpdir(), `vibe-restore-${crypto.randomUUID()}.tar.gz`);
 		await fs.writeFile(tmpFile, bytes);
 		try {
@@ -828,10 +831,11 @@ class DaytonaSandboxProvider implements SandboxProvider {
 	}
 
 	private async restoreSourceInto(daytonaSandbox: DaytonaSandboxHandle, bytes: Uint8Array) {
+		await validateSourceArchive(bytes);
 		const importPath = '/tmp/vibe-source-restore.tar.gz';
 		await daytonaSandbox.fs.uploadFile(Buffer.from(bytes), importPath);
 		const result = await daytonaSandbox.process.executeCommand(
-			`mkdir -p ${PROJECT_DIR} && tar -xzf ${importPath} -C ${PROJECT_DIR} && rm -f ${importPath}`
+			`mkdir -p ${PROJECT_DIR} && if find ${PROJECT_DIR} -type l -print -quit | grep -q .; then exit 1; fi && tar -xzf ${importPath} -C ${PROJECT_DIR} && rm -f ${importPath}`
 		);
 		if (result.exitCode !== 0) throw new Error(`restoring the saved project snapshot failed:\n${result.result}`);
 	}
