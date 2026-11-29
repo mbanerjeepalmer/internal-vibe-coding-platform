@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, mkdir, writeFile, symlink, rm, lstat} from 'node:fs/promises';
+import {mkdtemp, mkdir, writeFile, symlink, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {packageArtifact, readExpectedFile} from '../../scripts/package-prototype-artifact.mjs';
+import {packageArtifact} from '../../scripts/package-prototype-artifact.mjs';
 
 test('packages built modules and binary assets without running project code',async()=>{
  const root=await mkdtemp(join(tmpdir(),'vibe-artifact-'));
@@ -23,18 +23,16 @@ test('packages built modules and binary assets without running project code',asy
 });
 
 
-test('rejects file replacement and a symlink swapped after enumeration',async()=>{
+test('rejects symlink roots and nested symlink directories',async()=>{
  const root=await mkdtemp(join(tmpdir(),'vibe-race-'));
  try {
-  const path=join(root,'file.js');
-  await writeFile(path,'original');
-  let info=await lstat(path);
-  let expected={path,device:info.dev,inode:info.ino};
-  await rm(path); await symlink('/etc/passwd',path);
-  await assert.rejects(readExpectedFile(expected));
-  await rm(path); await writeFile(path,'original'); info=await lstat(path);
-  expected={path,device:info.dev,inode:info.ino};
-  await rm(path); await writeFile(path,'replacement');
-  await assert.rejects(readExpectedFile(expected),/changed/);
+  const modules=join(root,'modules');
+  await mkdir(modules);
+  await writeFile(join(modules,'index.js'),'export default {}');
+  const linkedRoot=join(root,'linked-root');
+  await symlink(modules,linkedRoot);
+  await assert.rejects(packageArtifact(linkedRoot,'index.js'));
+  await symlink('/etc',join(modules,'nested'));
+  await assert.rejects(packageArtifact(modules,'index.js'),/Symbolic links/);
  } finally {await rm(root,{recursive:true,force:true});}
 });

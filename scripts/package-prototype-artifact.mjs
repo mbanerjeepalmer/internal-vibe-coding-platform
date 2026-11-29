@@ -2,7 +2,7 @@
 /** Package *already built* modules and optional assets; never runs repo code.
  * Usage: node scripts/package-prototype-artifact.mjs MODULE_DIR ENTRYPOINT OUTPUT.json [ASSET_DIR]
  */
-import { readdir, open, lstat, writeFile } from 'node:fs/promises';
+import { readdir, open, writeFile } from 'node:fs/promises';
 import { constants } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -13,9 +13,11 @@ const MIME = {html:'text/html', css:'text/css', js:'application/javascript', mjs
 
 async function files(root) {
  const result=[];
+ let directoryCount=0;
  // Linux procfs anchors each lookup to an already-open directory, preventing
  // a renamed ancestor or swapped symlink from redirecting a later lookup.
- async function walk(handle, prefix) {
+ async function walk(handle, prefix, depth) {
+  if (depth > 32 || ++directoryCount > 128) throw new Error('Too many directories.');
   const base=`/proc/self/fd/${handle.fd}`;
   for (const entry of await readdir(base,{withFileTypes:true})) {
    const name=prefix ? `${prefix}/${entry.name}` : entry.name;
@@ -23,7 +25,7 @@ async function files(root) {
    if (entry.isSymbolicLink()) throw new Error('Symbolic links are not supported.');
    if (entry.isDirectory()) {
     const child=await open(childPath,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
-    try { await walk(child,name); } finally { await child.close(); }
+    try { await walk(child,name,depth+1); } finally { await child.close(); }
    } else if (entry.isFile()) {
     if (result.length >= 64) throw new Error('Too many files.');
     const child=await open(childPath,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
@@ -38,19 +40,8 @@ async function files(root) {
   }
  }
  const directory=await open(root,constants.O_RDONLY|constants.O_DIRECTORY|constants.O_NOFOLLOW);
- try { await walk(directory,''); } finally { await directory.close(); }
+ try { await walk(directory,'',0); } finally { await directory.close(); }
  return result;
-}
-
-/** Final-component symlinks and replacement files are rejected. Ancestor directories
- * must still reside in a trusted, immutable copy inaccessible to agent processes. */
-export async function readExpectedFile(file) {
- const handle=await open(file.path, constants.O_RDONLY | constants.O_NOFOLLOW);
- try {
-  const current=await handle.stat();
-  if (!current.isFile() || current.dev !== file.device || current.ino !== file.inode || current.size > 1_000_000) throw new Error('File changed during packaging.');
-  return await handle.readFile();
- } finally { await handle.close(); }
 }
 
 export async function packageArtifact(modulesDirectory, entrypoint, assetsDirectory) {
