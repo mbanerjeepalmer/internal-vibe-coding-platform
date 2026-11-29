@@ -137,8 +137,12 @@ should move there instead of living only in the generic starter.
    page; selections are stored in `kitchen_skills` and materialised at
    `.opencode/skills/kitchen-<id>/SKILL.md` in every App's sandbox, resynced
    whenever the selection changes (see `ensureProjectScaffold`/
-   `syncKitchenGuidance` in `opencode/sandbox.ts`). App-level skill selection
-   (overriding or adding to the Kitchen's defaults per App) is not yet built.
+   `syncKitchenGuidance` in `opencode/sandbox.ts`). **App-level overrides
+   landed**: any App member can override a catalog skill for that App (force on,
+   force off, or inherit the Kitchen default) from the App sidebar; overrides
+   are stored in `app_skills` (migration 0011) and resolved with the Kitchen
+   defaults in `resolveSandboxStartOptions`/`getEffectiveAppSkillIds`, so the
+   next sandbox sync or provision picks them up.
 
 ## Release guardrails
 

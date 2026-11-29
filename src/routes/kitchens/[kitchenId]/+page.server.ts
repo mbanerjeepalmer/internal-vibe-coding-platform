@@ -10,7 +10,8 @@ import {
 	setKitchenSkills,
 	updateKitchen
 } from '$lib/server/control-plane';
-import { reconcileSandboxStates } from '$lib/server/opencode/sandbox';
+import { getSandboxProvider, reconcileSandboxStates } from '$lib/server/opencode/sandbox';
+import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 import { SKILL_CATALOG } from '$lib/server/skills';
 
 const MAX_GUIDANCE_LENGTH = 12_000;
@@ -18,6 +19,26 @@ const MAX_GUIDANCE_LENGTH = 12_000;
 function db(platform: App.Platform | undefined) {
 	if (!platform?.env.DB) throw error(500, 'Cloudflare D1 is required for the control plane.');
 	return platform.env.DB;
+}
+
+async function resyncAwakeAppSandboxes(database: D1Database, kitchenId: string, platform: App.Platform | undefined) {
+	const apps = await database
+		.prepare('SELECT id, agent_guidance AS agentGuidance FROM apps WHERE kitchen_id = ?')
+		.bind(kitchenId)
+		.all<{ id: string; agentGuidance: string }>();
+	const provider = getSandboxProvider(platform);
+	await Promise.all(
+		apps.results.map(async (app) => {
+			const awake = await provider.isSandboxAwake(app.id).catch(() => false);
+			if (!awake) return;
+			const options = await resolveSandboxStartOptions(
+				database,
+				{ id: app.id, kitchenId, agentGuidance: app.agentGuidance },
+				platform
+			);
+			await provider.getOrCreateSandbox(app.id, options).catch(() => {});
+		})
+	);
 }
 
 export const load: PageServerLoad = async ({ params, locals, platform, url }) => {
@@ -32,7 +53,7 @@ export const load: PageServerLoad = async ({ params, locals, platform, url }) =>
 		listKitchenMembers(database, kitchen.id),
 		getKitchenSkillIds(database, kitchen.id)
 	]);
-	await reconcileSandboxStates(apps);
+	await reconcileSandboxStates(apps, platform);
 
 	// Only what the settings UI needs — never send the full SKILL.md content to the client.
 	const skillCatalog = SKILL_CATALOG.map(({ id, name, summary }) => ({ id, name, summary }));
@@ -56,12 +77,14 @@ export const actions: Actions = {
 
 	saveGuidance: async ({ request, locals, platform, params }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
+		const database = db(platform);
 		const guidance = String((await request.formData()).get('guidance') ?? '').trim();
 		if (guidance.length > MAX_GUIDANCE_LENGTH) {
 			return fail(400, { message: `Guidance must be ${MAX_GUIDANCE_LENGTH} characters or fewer.` });
 		}
 		try {
-			await setKitchenAgentGuidance(db(platform), locals.user.id, params.kitchenId, guidance);
+			await setKitchenAgentGuidance(database, locals.user.id, params.kitchenId, guidance);
+			await resyncAwakeAppSandboxes(database, params.kitchenId, platform);
 		} catch (cause) {
 			return fail(403, { message: cause instanceof Error ? cause.message : String(cause) });
 		}
@@ -83,10 +106,12 @@ export const actions: Actions = {
 
 	saveSkills: async ({ request, locals, platform, params }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
+		const database = db(platform);
 		const form = await request.formData();
 		const skillIds = form.getAll('skillIds').map(String);
 		try {
-			await setKitchenSkills(db(platform), locals.user.id, params.kitchenId, skillIds);
+			await setKitchenSkills(database, locals.user.id, params.kitchenId, skillIds);
+			await resyncAwakeAppSandboxes(database, params.kitchenId, platform);
 		} catch (cause) {
 			return fail(403, { message: cause instanceof Error ? cause.message : String(cause) });
 		}

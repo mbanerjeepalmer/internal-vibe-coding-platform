@@ -18,15 +18,16 @@ const proxy: RequestHandler = async (event) => {
 	}
 
 	const { app } = await requireAppAccess(event);
-	const target = await getSandboxProvider().getPreviewUrl(app.id, port);
+	const target = await getSandboxProvider(event.platform).getPreviewUrl(app.id, port);
 	const upstreamUrl = new URL(`${target.url}/${params.path ?? ''}${url.search}`);
 
-	const upstream = await fetch(upstreamUrl, {
+	const proxied = new Request(upstreamUrl, {
 		method: request.method,
 		headers: { ...target.headers },
 		body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.arrayBuffer(),
 		redirect: 'manual'
 	});
+	const upstream = target.fetch ? await target.fetch(proxied) : await fetch(proxied);
 
 	return new Response(upstream.body, {
 		status: upstream.status,

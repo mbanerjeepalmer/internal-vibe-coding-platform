@@ -37,6 +37,11 @@
 	let secretValue = $state('');
 	let secretScope = $state<'app' | 'kitchen'>('app');
 	let secretAgentVisible = $state(true);
+	let skillsOpen = $state(false);
+	let appSkillOverrides = $state(new Map(data.appSkillOverrides.map((o) => [o.skillId, o.enabled])));
+	let kitchenSkillIds = $state(new Set(data.kitchenSkillIds));
+	let skillSaving = $state<string | null>(null);
+	let skillError = $state<string | null>(null);
 	let requestedSecretValue = $state<Record<string, string>>({});
 	let requestedSecretBusy = $state<string | null>(null);
 	let requestedSecretError = $state<Record<string, string>>({});
@@ -226,6 +231,43 @@
 			if (!response.ok) throw new Error(await response.text());
 			await loadSecrets();
 		} catch (err) { secretsError = err instanceof Error ? err.message : String(err); secretsBusy = false; }
+	}
+
+	function appSkillState(skillId: string): 'inherit' | 'on' | 'off' {
+		const override = appSkillOverrides.get(skillId);
+		if (override === true) return 'on';
+		if (override === false) return 'off';
+		return 'inherit';
+	}
+
+	async function saveAppSkill(skillId: string, value: 'inherit' | 'on' | 'off') {
+		skillSaving = skillId;
+		skillError = null;
+		const previous = appSkillOverrides.get(skillId);
+		const next = new Map(appSkillOverrides);
+		if (value === 'inherit') next.delete(skillId);
+		else next.set(skillId, value === 'on');
+		appSkillOverrides = next;
+		try {
+			const form = new FormData();
+			form.set('skillId', skillId);
+			form.set('value', value);
+			const response = await fetch('?/saveAppSkill', {
+				method: 'POST',
+				body: form,
+				headers: { 'x-sveltekit-action': 'true' }
+			});
+			if (!response.ok) {
+				let message = 'Could not save skill.';
+				try { const body = await response.json() as { data?: { message?: string } }; message = body?.data?.message ?? message; } catch {}
+				throw new Error(message);
+			}
+		} catch (err) {
+			const rollback = new Map(appSkillOverrides);
+			if (previous === undefined) rollback.delete(skillId); else rollback.set(skillId, previous);
+			appSkillOverrides = rollback;
+			skillError = err instanceof Error ? err.message : String(err);
+		} finally { skillSaving = null; }
 	}
 
 	function secretRequest(item: { input: Record<string, unknown> }) {
@@ -468,6 +510,49 @@
 						</div>
 					{/if}
 					{#if storageError}<p class="text-[11px] text-red-600">{storageError}</p>{/if}
+				{/if}
+
+				<button
+					type="button"
+					data-testid="app-skills-toggle"
+					onclick={() => (skillsOpen = !skillsOpen)}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+				>
+					🧩 App skills
+					<span class="mt-0.5 block font-normal text-slate-500">Add or override this Kitchen’s skills for this app</span>
+				</button>
+				{#if skillsOpen}
+					<div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600" data-testid="app-skills-panel">
+						<p>Kitchen defaults apply unless you override them here. Changes take effect the next time the agent works in this app.</p>
+						{#each data.skillCatalog as skill (skill.id)}
+							{@const state = appSkillState(skill.id)}
+							{@const kitchenOn = kitchenSkillIds.has(skill.id)}
+							<div class="rounded border border-slate-100 p-2">
+								<div class="flex items-start justify-between gap-2">
+									<div>
+										<p class="font-medium text-slate-800">{skill.name}</p>
+										<p class="text-slate-500">{skill.summary}</p>
+										<p class="mt-0.5 text-slate-400">Kitchen default: {kitchenOn ? 'on' : 'off'}{state !== 'inherit' ? ` · app override: ${state}` : ''}</p>
+									</div>
+									<label class="shrink-0">
+										<span class="sr-only">{skill.name} for this app</span>
+										<select
+											data-testid={`app-skill-${skill.id}`}
+											class="rounded border border-slate-200 px-1 py-1 text-[11px]"
+											value={state}
+											disabled={skillSaving === skill.id}
+											onchange={(e) => saveAppSkill(skill.id, (e.target as HTMLSelectElement).value as 'inherit' | 'on' | 'off')}
+										>
+											<option value="inherit">Inherit Kitchen ({kitchenOn ? 'on' : 'off'})</option>
+											<option value="on">On for this app</option>
+											<option value="off">Off for this app</option>
+										</select>
+									</label>
+								</div>
+							</div>
+						{/each}
+						{#if skillError}<p class="text-red-600">{skillError}</p>{/if}
+					</div>
 				{/if}
 
 				<button

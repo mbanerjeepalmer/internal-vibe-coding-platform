@@ -213,6 +213,32 @@ export async function getKitchenSkillIds(db: D1Database, kitchenId: string): Pro
 	return result.results.map((row) => row.skillId);
 }
 
+export type AppSkillOverride = { skillId: string; enabled: boolean };
+
+/** Per-App overrides on top of the Kitchen's defaults (see migration 0011). */
+export async function getAppSkillOverrides(db: D1Database, appId: string): Promise<AppSkillOverride[]> {
+	const result = await db
+		.prepare('SELECT skill_id AS skillId, enabled FROM app_skills WHERE app_id = ?')
+		.bind(appId)
+		.all<{ skillId: string; enabled: number }>();
+	return result.results.map((row) => ({ skillId: row.skillId, enabled: row.enabled === 1 }));
+}
+
+/**
+ * Resolves the effective skill ids for an App: Kitchen defaults, with per-App
+ * overrides applied (enabled=1 adds, enabled=0 removes). Returned in catalog
+ * order so materialisation is stable.
+ */
+export async function getEffectiveAppSkillIds(db: D1Database, kitchenId: string, appId: string): Promise<string[]> {
+	const [kitchenIds, overrides] = await Promise.all([getKitchenSkillIds(db, kitchenId), getAppSkillOverrides(db, appId)]);
+	const effective = new Set(kitchenIds);
+	for (const override of overrides) {
+		if (override.enabled) effective.add(override.skillId);
+		else effective.delete(override.skillId);
+	}
+	return SKILL_CATALOG.map((s) => s.id).filter((id) => effective.has(id));
+}
+
 /** Only a Kitchen's Head Chef may change which built-in skills every App agent in that Kitchen loads. */
 export async function setKitchenSkills(db: D1Database, actorId: string, kitchenId: string, skillIds: string[]) {
 	const kitchen = await getKitchenAccess(db, actorId, kitchenId);
@@ -230,6 +256,35 @@ export async function setKitchenSkills(db: D1Database, actorId: string, kitchenI
 				.bind(kitchenId, id, timestamp)
 		)
 	]);
+}
+
+/**
+ * Sets an App-level override for a single catalog skill. `enabled=null` clears
+ * the override so the App inherits the Kitchen default; true/false force it on
+ * or off for this App regardless of the Kitchen selection. Any App member may
+ * change this — it only affects the App they already have access to.
+ */
+export async function setAppSkillOverride(
+	db: D1Database,
+	actorId: string,
+	appId: string,
+	skillId: string,
+	enabled: boolean | null
+) {
+	if (!SKILL_CATALOG.some((s) => s.id === skillId)) throw new Error('Unknown skill.');
+	const app = await getAppAccess(db, actorId, appId);
+	if (!app) throw new Error('You do not have access to this app.');
+	if (enabled === null) {
+		await db.prepare('DELETE FROM app_skills WHERE app_id = ? AND skill_id = ?').bind(appId, skillId).run();
+		return;
+	}
+	await db
+		.prepare(
+			`INSERT INTO app_skills (app_id, skill_id, enabled, created_at) VALUES (?, ?, ?, ?)
+			 ON CONFLICT (app_id, skill_id) DO UPDATE SET enabled = excluded.enabled`
+		)
+		.bind(appId, skillId, enabled ? 1 : 0, now())
+		.run();
 }
 
 export async function createApp(db: D1Database, user: UserIdentity, kitchenId: string, name: string) {

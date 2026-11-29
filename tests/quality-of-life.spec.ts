@@ -88,3 +88,40 @@ test('a user profile page lists the apps its owner has access to', async ({ page
 	await expect(page).toHaveURL(/\/users\//);
 	await expect(page.getByRole('heading', { name: 'Apps' })).toBeVisible();
 });
+
+test('an app can override a Kitchen skill and the override persists', async ({ page }) => {
+	const kitchenName = `Skills Kitchen ${runId}`;
+	const appName = `Skills App ${runId}`;
+
+	await page.goto('/home');
+	await expect(async () => {
+		await page.getByRole('button', { name: '+ New Kitchen' }).click();
+		await expect(page.getByPlaceholder('Kitchen name')).toBeVisible({ timeout: 1000 });
+	}).toPass({ timeout: 10000 });
+	await page.getByPlaceholder('Kitchen name').fill(kitchenName);
+	await page.getByRole('button', { name: 'Create' }).click();
+	await page.getByRole('link', { name: kitchenName }).click();
+	await expect(page).toHaveURL(/\/kitchens\//);
+
+	await expect(async () => {
+		await page.getByRole('button', { name: '+ New app' }).click();
+		await expect(page.getByPlaceholder('App name')).toBeVisible({ timeout: 1000 });
+	}).toPass({ timeout: 10000 });
+	await page.getByPlaceholder('App name').fill(appName);
+	await page.getByRole('button', { name: 'Create' }).click();
+	await expect(page).toHaveURL(/\/apps\//);
+
+	await page.getByTestId('app-skills-toggle').click();
+	const panel = page.getByTestId('app-skills-panel');
+	await expect(panel).toBeVisible();
+	const select = page.getByTestId('app-skill-plain-english');
+	await expect(select).toHaveValue('inherit');
+	const saveResponse = page.waitForResponse((res) => res.url().includes('?/saveAppSkill') && res.ok());
+	await select.selectOption('on');
+	await saveResponse;
+	await expect(select).toHaveValue('on');
+
+	await page.reload();
+	await page.getByTestId('app-skills-toggle').click();
+	await expect(page.getByTestId('app-skill-plain-english')).toHaveValue('on');
+});

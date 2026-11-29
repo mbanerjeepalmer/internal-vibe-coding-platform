@@ -88,7 +88,7 @@ export const actions: Actions = {
 		let resultText: string;
 		try {
 			if (!command.trim()) throw new Error('Enter a command.');
-			const { exitCode, output } = await getSandboxProvider().executeShellCommand(appId, command);
+			const { exitCode, output } = await getSandboxProvider(event.platform).executeShellCommand(appId, command);
 			resultText = `exit ${exitCode}\n${output}`;
 			if (exitCode !== 0) status = 'error';
 		} catch (err) {

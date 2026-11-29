@@ -8,7 +8,7 @@ import { requireActiveAppSession } from '$lib/server/authz';
 // SessionDurableEvent union in events.ts) — the client has to poll this while busy.
 export const GET: RequestHandler = async (event) => {
 	const { app } = await requireActiveAppSession(event);
-	const sandbox = await getSandboxProvider().getOrCreateSandbox(app.id);
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id);
 	const permissions = await listPermissions(sandbox, event.params.sessionId);
 	return json({ permissions });
 };

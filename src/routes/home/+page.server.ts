@@ -32,7 +32,7 @@ export const load: PageServerLoad = async ({ locals, platform, url }) => {
 			kitchens.map(async (k) => [k.id, await listApps(database, locals.user!.id, k.id)] as const)
 		)
 	);
-	await reconcileSandboxStates(Object.values(apps).flat());
+	await reconcileSandboxStates(Object.values(apps).flat(), platform);
 	const pendingInvitations =
 		role === 'owner' ? await listPendingInvitations(database, organisation.id) : [];
 

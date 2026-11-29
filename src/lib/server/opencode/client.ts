@@ -5,7 +5,7 @@
 import type { Sandbox } from './sandbox';
 import type { ModelCapabilities } from '$lib/attachments';
 
-type Target = Pick<Sandbox, 'baseUrl' | 'headers'>;
+type Target = Pick<Sandbox, 'baseUrl' | 'headers' | 'fetch'>;
 
 export interface ModelRef {
 	id: string;
@@ -175,6 +175,10 @@ export async function replyPermission(
  * from the start, which is what lets a reopened session backfill its timeline
  * from this single endpoint instead of a separate messages call.
  */
+export async function openTargetRequest(target: Target, request: Request): Promise<Response> {
+	return target.fetch ? target.fetch(request) : fetch(request);
+}
+
 export function eventStreamRequest(target: Target, sessionId: string, after?: string): Request {
 	const url = new URL(`${target.baseUrl}/api/session/${sessionId}/event`);
 	if (after) url.searchParams.set('after', after);

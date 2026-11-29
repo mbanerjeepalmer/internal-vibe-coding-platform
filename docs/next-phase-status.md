@@ -1,0 +1,52 @@
+# Next-phase status
+
+Date: 2026-11-29  
+Worktree: `/Users/mbp/Projects/internal-vibe-coding-platform`
+
+## User decisions applied
+
+- Support **both** Daytona and Cloudflare sandbox providers. Cloudflare first; Pi Durable after Cloudflare is stable.
+- GitHub durable source after Cloudflare.
+- Deploy naming/routing/preview-prod isolation after Git.
+- **Multiplayer is explicitly out of scope for now.** No safe concurrent write/turn/deploy guarantee is claimed.
+- Accepted documented risk: app/agent-injected secrets can be read/exfiltrated by code running in the sandbox. **Platform-level secrets must never be exposed to app agents/sandboxes.**
+
+## Completed in this pass
+
+- Added `docs/next-phase-plan.md` (intermediate execution plan) and updated `docs/next-phase-review.md`.
+- Completed AGENTS wrapper step 5: App-level skill overrides (migration `0011_app_skills.sql`, control-plane helpers, sandbox resolution, App sidebar UI, Kitchen awake-sandbox resync, Playwright test added).
+- Sandbox provider guardrails: explicit `SANDBOX_PROVIDER=daytona|cloudflare|local`; unknown/missing fail clearly; missing fails outside dev; `local` dev-only; `daytona` requires `DAYTONA_API_KEY`; `cloudflare` requires `SANDBOX_WORKSPACE` binding.
+- Integrated Cloudflare workspace provider adapter modules from `origin/feat/cloudflare-provider` shape (`cloudflare-provider.ts`, `cloudflare-project.ts`, `cloudflare-transport.ts`) behind `SandboxProvider`. Request-scoped binding; no production binding configured yet. Deploy/undeploy through Cloudflare sandbox provider returns explicit unsupported error.
+- OpenCode client/preview proxy support optional sandbox/preview `fetch` transport for binding-backed providers.
+- Safety hardening: Wrangler deploy/undeploy refuses `wrangler.jsonc` name mismatch; migration/deploy partial-failure messaging; source export/listing excludes `.env*`/`.dev.vars*` defense-in-depth.
+- Docs: `docs/secrets-and-access.md` (current model, known limits, audit checklist).
+- Tests: `tests/unit/sandbox-provider-config.test.mjs`, `tests/unit/cloudflare-provider.test.mjs`.
+
+## Verification
+
+- `node --experimental-strip-types --test tests/unit/sandbox-provider-config.test.mjs tests/unit/cloudflare-provider.test.mjs` - pass (11/11)
+- `npm run check` - pass (0 errors, 13 pre-existing warnings)
+- `npm run build` - pass
+- Playwright e2e not run in this environment.
+
+## Remaining / blocked
+
+### Cloudflare sandbox (next)
+- Provision real Cloudflare sandbox/workspace infrastructure (binding, DO/container/runtime implementation, networking, image/runtime with OpenCode/Node/tooling, persistence model). Current code expects `SANDBOX_WORKSPACE` binding implementing the `CloudflareWorkspaceBridge` RPC.
+- Live-verify: fresh provision, restore-from-R2, resume, concurrent provisioning, idle/shutdown, preview, file ops, deploy behavior, failure reporting.
+- Daytona remains available via `SANDBOX_PROVIDER=daytona`.
+
+### Platform-level secret boundary (needs focused audit)
+- Platform/control-plane secrets (`BETTER_AUTH_SECRET`, `RESEND_*`, `SECRET_ENCRYPTION_KEY`, platform Cloudflare creds, etc.) must never reach app sandboxes/prompts/logs/SSE/snapshots/browser. Current implementation injects only app-resolved secrets into sandbox env, but a full audit and tests are still required before claiming complete.
+- App-injected secret exfiltration by sandbox code is accepted/documented risk; platform secrets are not.
+
+### After Cloudflare stable
+- **Pi Durable spike**: configurable agent option; tools, streaming, model creds, cancellation, session/workspace recovery; keep OpenCode working until parity.
+- **GitHub durable source**: connect/import repo+branch, commit/push/PR/conflicts, restore semantics including uncommitted work/history. R2 snapshots are source-only, not Git backups.
+- **Deploy/naming/routing**: slug/routing spike (`apps.vibe.kitchen`), preview/prod isolation, server-side target ownership validation, migration partial-failure recovery/UI.
+- **Multiplayer**: out of scope for now.
+
+## Environment notes
+
+- `.dev.vars` exists locally and contains key names for Better Auth/Resend/Daytona/Cloudflare/secret encryption (values redacted here). Production Worker secrets must be checked with `npx wrangler secret list`; before deploying current guardrails, ensure `SANDBOX_PROVIDER` is explicitly set in production.
+- `wrangler` CLI is available through project deps via `npx wrangler`.

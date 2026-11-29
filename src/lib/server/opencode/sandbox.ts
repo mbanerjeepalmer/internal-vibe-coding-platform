@@ -7,8 +7,12 @@
 // machine with no Daytona credentials). Nothing above this module cares
 // which one is in play.
 
+import { dev } from '$app/environment';
 import { env } from '$env/dynamic/private';
 import type { Sandbox as DaytonaSandboxHandle } from '@daytona/sdk';
+import { assertSandboxProviderConfig, resolveSandboxProviderKind } from './sandbox-provider-config';
+import type { SandboxProviderKind } from './sandbox-provider-config';
+import { CloudflareWorkspaceProvider, type CloudflareWorkspaceNamespace } from './cloudflare-provider';
 
 export interface Sandbox {
 	projectId: string;
@@ -16,12 +20,16 @@ export interface Sandbox {
 	baseUrl: string;
 	/** Extra headers every request to `baseUrl` must carry (e.g. Daytona's preview-link token). */
 	headers?: Record<string, string>;
+	/** Optional transport override (used by Cloudflare binding-backed sandboxes). */
+	fetch?: (request: Request) => Promise<Response>;
 }
 
 /** A URL (+ any headers needed to reach it) for an arbitrary port inside a sandbox — e.g. a dev server the agent started. */
 export interface PreviewTarget {
 	url: string;
 	headers?: Record<string, string>;
+	/** Optional transport override (used by Cloudflare binding-backed previews). */
+	fetch?: (request: Request) => Promise<Response>;
 }
 
 export interface DeployResult {
@@ -161,11 +169,19 @@ const SOURCE_EXPORT_EXCLUDES = [
 	'.svelte-kit',
 	'.next',
 	'.turbo',
-	'.cache'
+	'.cache',
+	'.env',
+	'.env.*',
+	'.dev.vars',
+	'.dev.vars.*'
 ];
 
 function tarExcludeFlags() {
 	return SOURCE_EXPORT_EXCLUDES.map((name) => `--exclude=${name}`);
+}
+
+function isSensitiveExportPath(name: string) {
+	return name === '.env' || name.startsWith('.env.') || name === '.dev.vars' || name.startsWith('.dev.vars.');
 }
 
 function kitchenSkillDirName(skillId: string) {
@@ -570,15 +586,17 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		const safe = safeRelativePath(relPath);
 		const dirents = await fs.readdir(path.join(cwd, safe), { withFileTypes: true });
 		const entries = await Promise.all(
-			dirents.map(async (dirent) => {
-				const stat = await fs.stat(path.join(cwd, safe, dirent.name)).catch(() => null);
-				return {
-					name: dirent.name,
-					path: safe ? `${safe}/${dirent.name}` : dirent.name,
-					isDir: dirent.isDirectory(),
-					size: stat?.size ?? 0
-				};
-			})
+			dirents
+				.filter((dirent) => !isSensitiveExportPath(dirent.name))
+				.map(async (dirent) => {
+					const stat = await fs.stat(path.join(cwd, safe, dirent.name)).catch(() => null);
+					return {
+						name: dirent.name,
+						path: safe ? `${safe}/${dirent.name}` : dirent.name,
+						isDir: dirent.isDirectory(),
+						size: stat?.size ?? 0
+					};
+				})
 		);
 		return sortFileEntries(entries);
 	}
@@ -618,29 +636,54 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		const { execFile } = await import('node:child_process');
 		const { promisify } = await import('node:util');
 		const run = promisify(execFile);
+		const fs = await import('node:fs/promises');
+		const expectedName = workerNameForApp(projectId);
 
 		try {
+			const sourceConfig = await fs.readFile(`${cwd}/wrangler.jsonc`, 'utf8');
+			const parsed = JSON.parse(sourceConfig) as { name?: unknown };
+			if (parsed.name !== expectedName) {
+				return {
+					success: false,
+					log: `Refusing to deploy: wrangler.jsonc name must be "${expectedName}" for this app (found ${JSON.stringify(parsed.name)}). The platform uses this name to scope deploy/undeploy actions.`
+				};
+			}
 			const config = storage ? '.wrangler.vibe.jsonc' : 'wrangler.jsonc';
 			if (storage) {
-				const fs = await import('node:fs/promises');
-				const source = await fs.readFile(`${cwd}/wrangler.jsonc`, 'utf8');
-				await fs.writeFile(`${cwd}/${config}`, source.replaceAll('__VIBE_APP_D1_DATABASE_ID__', storage.databaseId));
+				await fs.writeFile(`${cwd}/${config}`, sourceConfig.replaceAll('__VIBE_APP_D1_DATABASE_ID__', storage.databaseId));
 			}
-			const migrationArgs = storage ? ['--yes', `wrangler@${WRANGLER_VERSION}`, 'd1', 'migrations', 'apply', 'DB', '--remote', '--config', config] : null;
-			if (migrationArgs) await run('npx', migrationArgs, { cwd, env: { ...process.env, ...creds }, timeout: 120_000 });
-			const { stdout, stderr } = await run(
-				'npx',
-				['--yes', `wrangler@${WRANGLER_VERSION}`, ...args, '--config', config],
-				{ cwd, env: { ...process.env, ...creds, ...environment }, timeout: 120_000 }
-			);
-			const log = `${stdout}\n${stderr}`;
-			return { success: true, log, url: log.match(/https:\/\/\S+\.workers\.dev/)?.[0] };
+			if (storage) {
+				try {
+					const migrationArgs = ['--yes', `wrangler@${WRANGLER_VERSION}`, 'd1', 'migrations', 'apply', 'DB', '--remote', '--config', config];
+					await run('npx', migrationArgs, { cwd, env: { ...process.env, ...creds }, timeout: 120_000 });
+				} catch (err) {
+					const log =
+						err && typeof err === 'object' && 'stdout' in err
+							? `${(err as { stdout?: string }).stdout ?? ''}\n${(err as { stderr?: string }).stderr ?? ''}`
+							: String(err);
+					return { success: false, log: `Remote D1 migrations failed; deploy was not started.\n\n${log}` };
+				}
+			}
+			try {
+				const { stdout, stderr } = await run(
+					'npx',
+					['--yes', `wrangler@${WRANGLER_VERSION}`, ...args, '--config', config],
+					{ cwd, env: { ...process.env, ...creds, ...environment }, timeout: 120_000 }
+				);
+				const log = `${stdout}\n${stderr}`;
+				return { success: true, log, url: log.match(/https:\/\/\S+\.workers\.dev/)?.[0] };
+			} catch (err) {
+				const log =
+					err && typeof err === 'object' && 'stdout' in err
+						? `${(err as { stdout?: string }).stdout ?? ''}\n${(err as { stderr?: string }).stderr ?? ''}`
+						: String(err);
+				const prefix = storage && args[0] === 'deploy'
+					? 'Remote D1 migrations may have been applied, but wrangler deploy failed. Check the deployed commit/state before retrying.\n\n'
+					: '';
+				return { success: false, log: `${prefix}${log}` };
+			}
 		} catch (err) {
-			const log =
-				err && typeof err === 'object' && 'stdout' in err
-					? `${(err as { stdout?: string }).stdout ?? ''}\n${(err as { stderr?: string }).stderr ?? ''}`
-					: String(err);
-			return { success: false, log };
+			return { success: false, log: err instanceof Error ? err.message : String(err) };
 		}
 	}
 
@@ -900,7 +943,17 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		return false;
 	}
 
+	private formatDaytonaError(action: string, err: unknown): Error {
+		const detail = err instanceof Error ? err.message : String(err);
+		const hint =
+			/actionable|DAYTONA|timeout|network|fetch|401|403|404|5\d\d/i.test(detail)
+				? ' Check DAYTONA_API_KEY, Daytona API availability, snapshot/domain allowlist configuration, and sandbox quota.'
+				: '';
+		return new Error(`Daytona sandbox ${action} failed for this app: ${detail}.${hint}`);
+	}
+
 	private async provision(projectId: string, options: SandboxStartOptions = {}): Promise<Sandbox> {
+		try {
 		const daytona = await this.client();
 		const label = { 'vibe-project': projectId };
 
@@ -955,6 +1008,9 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		await this.ensureServerRunning(daytonaSandbox, preview.url, headers);
 
 		return { projectId, baseUrl: preview.url, headers };
+		} catch (err) {
+			throw this.formatDaytonaError('provisioning', err);
+		}
 	}
 
 	async deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>): Promise<DeployResult> {
@@ -976,10 +1032,32 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		const daytonaSandbox = this.raw.get(projectId);
 		if (!daytonaSandbox) throw new Error(`no Daytona sandbox provisioned for project ${projectId}`);
 
+		const expectedName = workerNameForApp(projectId);
+		const nameCheck = await daytonaSandbox.process.executeCommand(
+			`cd ${PROJECT_DIR} && node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));process.stdout.write(String(c.name??''))"`
+		);
+		if ((nameCheck.result ?? '').trim() !== expectedName) {
+			return {
+				success: false,
+				log: `Refusing to deploy: wrangler.jsonc name must be "${expectedName}" for this app (found ${JSON.stringify((nameCheck.result ?? '').trim())}). The platform uses this name to scope deploy/undeploy actions.`
+			};
+		}
+
 		const config = storage ? '.wrangler.vibe.jsonc' : 'wrangler.jsonc';
 		const prepare = storage
-			? `sed 's/__VIBE_APP_D1_DATABASE_ID__/${storage.databaseId}/g' wrangler.jsonc > ${config} && npx --yes wrangler@${WRANGLER_VERSION} d1 migrations apply DB --remote --config ${config} && `
+			? `sed 's/__VIBE_APP_D1_DATABASE_ID__/${storage.databaseId}/g' wrangler.jsonc > ${config} && `
 			: '';
+		if (storage) {
+			const migrate = await daytonaSandbox.process.executeCommand(
+				`cd ${PROJECT_DIR} && ${prepare}npx --yes wrangler@${WRANGLER_VERSION} d1 migrations apply DB --remote --config ${config}`,
+				undefined,
+				{ ...creds },
+				120
+			);
+			if (migrate.exitCode !== 0) {
+				return { success: false, log: `Remote D1 migrations failed; deploy was not started.\n\n${migrate.result ?? ''}` };
+			}
+		}
 		const result = await daytonaSandbox.process.executeCommand(
 			`cd ${PROJECT_DIR} && ${prepare}npx --yes wrangler@${WRANGLER_VERSION} ${args} --config ${config}`,
 			undefined,
@@ -987,9 +1065,12 @@ class DaytonaSandboxProvider implements SandboxProvider {
 			120
 		);
 		const log = result.result ?? '';
+		const prefix = result.exitCode !== 0 && storage && args.startsWith('deploy')
+			? 'Remote D1 migrations may have been applied, but wrangler deploy failed. Check the deployed commit/state before retrying.\n\n'
+			: '';
 		return {
 			success: result.exitCode === 0,
-			log,
+			log: `${prefix}${log}`,
 			url: log.match(/https:\/\/\S+\.workers\.dev/)?.[0]
 		};
 	}
@@ -1166,32 +1247,63 @@ function patchFetchForWorkersCacheBug() {
 }
 
 let provider: SandboxProvider | undefined;
+let providerKind: SandboxProviderKind | undefined;
 
-export function getSandboxProvider(): SandboxProvider {
+function cloudflareWorkspaceNamespace(platform?: App.Platform | undefined): CloudflareWorkspaceNamespace | undefined {
+	const candidate = (platform?.env as Record<string, unknown> | undefined)?.SANDBOX_WORKSPACE;
+	if (!candidate || typeof candidate !== 'object' || !('getByName' in candidate)) return undefined;
+	return candidate as CloudflareWorkspaceNamespace;
+}
+
+export function getSandboxProviderKind(platform?: App.Platform): SandboxProviderKind {
+	if (!providerKind) {
+		providerKind = resolveSandboxProviderKind({
+			requested: env.SANDBOX_PROVIDER,
+			hasDaytonaApiKey: Boolean(env.DAYTONA_API_KEY),
+			hasCloudflareBinding: Boolean(cloudflareWorkspaceNamespace(platform)),
+			dev
+		});
+	}
+	// Cloudflare binding is request-scoped; if env resolved to cloudflare earlier
+	// without a platform, keep it. If no explicit kind and a binding appears later,
+	// don't guess — explicit SANDBOX_PROVIDER is required in prod.
+	return providerKind;
+}
+
+export function getSandboxProvider(platform?: App.Platform): SandboxProvider {
+	const kind = getSandboxProviderKind(platform);
+	const config = {
+		hasDaytonaApiKey: Boolean(env.DAYTONA_API_KEY),
+		hasCloudflareBinding: Boolean(cloudflareWorkspaceNamespace(platform)),
+		dev
+	};
+	assertSandboxProviderConfig(kind, config);
+	if (kind === 'cloudflare') {
+		const namespace = cloudflareWorkspaceNamespace(platform);
+		if (!namespace) throw new Error('SANDBOX_PROVIDER=cloudflare requires a SANDBOX_WORKSPACE binding.');
+		// Cloudflare bindings are request-scoped; keep provider lightweight.
+		return new CloudflareWorkspaceProvider(namespace);
+	}
 	if (!provider) {
-		provider = env.DAYTONA_API_KEY
-			? new DaytonaSandboxProvider(env.DAYTONA_API_KEY, env.OPENAI_API_KEY)
-			: new LocalProcessSandboxProvider();
+		provider =
+			kind === 'daytona'
+				? new DaytonaSandboxProvider(env.DAYTONA_API_KEY as string, env.OPENAI_API_KEY)
+				: new LocalProcessSandboxProvider();
 	}
 	return provider;
 }
 
-// `apps.sandbox_state` in D1 only means "a sandbox was provisioned at some
-// point" — it never gets flipped back when the underlying sandbox goes idle.
-// Cross-check every app the DB claims is running against the sandbox
-// provider's own state (without waking anything) and relabel it sleeping if
-// it isn't actually awake. Mutates each app in place; every page that renders
-// `sandboxState` (the Kitchens dashboard, a Kitchen's app list, a user's
-// profile) must call this or it'll show stale "running" apps forever.
 export async function reconcileSandboxStates<T extends { id: string; sandboxState: string }>(
-	apps: T[]
-): Promise<void> {
-	const sandboxProvider = getSandboxProvider();
+	apps: T[],
+	platform?: App.Platform
+): Promise<T[]> {
+	const sandboxProvider = getSandboxProvider(platform);
 	await Promise.all(
 		apps.map(async (app) => {
 			if (app.sandboxState !== 'running') return;
 			const awake = await sandboxProvider.isSandboxAwake(app.id).catch(() => true);
-			if (!awake) app.sandboxState = 'sleeping';
+			if (!awake) (app as T & { sandboxState: string }).sandboxState = 'sleeping';
 		})
 	);
+	return apps;
 }

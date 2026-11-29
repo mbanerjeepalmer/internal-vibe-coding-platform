@@ -13,7 +13,7 @@ import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 export const GET: RequestHandler = async (event) => {
 	const { db, app } = await requireAppAccess(event);
 	const options = await resolveSandboxStartOptions(db, app, event.platform);
-	const sandbox = await getSandboxProvider().getOrCreateSandbox(app.id, options);
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	const models = await listModels(sandbox);
 	const defaultModel = resolveDefaultModel(models, app);
 

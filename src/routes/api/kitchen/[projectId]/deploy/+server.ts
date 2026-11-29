@@ -37,7 +37,7 @@ export const POST: RequestHandler = async (event) => {
 	}
 	const storage = await getOrCreateAppStorage(db, app.id, creds);
 	const secrets = await effectiveAppSecrets(db, app.id, event.platform?.env.SECRET_ENCRYPTION_KEY);
-	const result = await getSandboxProvider().deployProject(app.id, creds, storage, secrets);
+	const result = await getSandboxProvider(event.platform).deployProject(app.id, creds, storage, secrets);
 	if (result.success) {
 		// Best-effort: cache the Cloudflare-side Worker id once so app-access
 		// rules can attach an Access Application to it. Never fail the deploy
@@ -60,7 +60,7 @@ export const POST: RequestHandler = async (event) => {
 		const bucket = event.platform?.env.APP_SOURCE;
 		if (bucket) {
 			event.platform?.ctx.waitUntil(
-				saveAppSource(bucket, app.id, getSandboxProvider())
+				saveAppSource(bucket, app.id, getSandboxProvider(event.platform))
 					.then(() => markSourceSaved(db, app.id))
 					.catch((err) => console.error(`Could not save ${app.id}'s source after deploy`, err))
 			);
@@ -83,6 +83,6 @@ export const DELETE: RequestHandler = async (event) => {
 		);
 	}
 	const storage = await getAppStorage(db, app.id);
-	const result = await getSandboxProvider().undeployProject(app.id, creds, storage ?? undefined);
+	const result = await getSandboxProvider(event.platform).undeployProject(app.id, creds, storage ?? undefined);
 	return json(result);
 };

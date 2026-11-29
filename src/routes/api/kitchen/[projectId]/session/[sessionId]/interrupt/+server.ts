@@ -6,7 +6,7 @@ import { requireActiveAppSession } from '$lib/server/authz';
 
 export const POST: RequestHandler = async (event) => {
 	const { app } = await requireActiveAppSession(event);
-	const sandbox = await getSandboxProvider().getOrCreateSandbox(app.id);
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id);
 	await interruptSession(sandbox, event.params.sessionId);
 	return json({ ok: true });
 };

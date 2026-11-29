@@ -12,7 +12,7 @@ export const POST: RequestHandler = async (event) => {
 	const { db, app } = await requireAppAccess(event);
 	const bucket = event.platform?.env.APP_SOURCE;
 	if (!bucket) throw error(500, 'Cloudflare R2 is required for source persistence.');
-	await saveAppSource(bucket, app.id, getSandboxProvider());
+	await saveAppSource(bucket, app.id, getSandboxProvider(event.platform));
 	await markSourceSaved(db, app.id);
 	return json({ savedAt: new Date().toISOString() });
 };
