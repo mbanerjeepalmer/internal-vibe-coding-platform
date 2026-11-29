@@ -10,6 +10,7 @@
 import { env } from '$env/dynamic/private';
 import { dev } from '$app/environment';
 import type { Sandbox as DaytonaSandboxHandle } from '@daytona/sdk';
+import { restoreIfNeeded } from '../source-lifecycle';
 
 export interface Sandbox {
 	projectId: string;
@@ -505,6 +506,10 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 	async exportSource(projectId: string): Promise<Uint8Array> {
 		const cwd = this.cwds.get(projectId);
 		if (!cwd) throw new Error(`no local sandbox provisioned for project ${projectId}`);
+		const fs = await import('node:fs/promises');
+		const path = await import('node:path');
+		const pending = await fs.access(path.join(cwd, '.vibe-restore-pending')).then(() => true, () => false);
+		if (pending) throw new Error('Cannot save source while restoration is incomplete');
 		const { execFile } = await import('node:child_process');
 		const { promisify } = await import('node:util');
 		const run = promisify(execFile);
@@ -658,12 +663,21 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		const path = await import('node:path');
 
 		const cwd = path.join(os.tmpdir(), 'vibe-kitchen-sandboxes', projectId);
+		const alreadyExists = await fs.access(cwd).then(() => true, () => false);
 		await fs.mkdir(cwd, { recursive: true });
 		this.cwds.set(projectId, cwd);
 
+		const marker = path.join(cwd, '.vibe-restore-pending');
+		const pending = await fs.access(marker).then(() => true, () => false);
+		if (pending && !restoreSnapshot) throw new Error('Source restoration is pending but source storage is unavailable');
 		if (restoreSnapshot) {
-			const snapshot = await restoreSnapshot().catch(() => null);
-			if (snapshot) await this.restoreSourceInto(cwd, snapshot);
+			await restoreIfNeeded({
+				needed: !alreadyExists || pending,
+				markPending: () => fs.writeFile(marker, ''),
+				load: restoreSnapshot,
+				restore: (snapshot) => this.restoreSourceInto(cwd, snapshot),
+				markComplete: () => fs.rm(marker, { force: true })
+			});
 		}
 
 		for (const [name, contents] of Object.entries(starterFiles(projectId))) {
@@ -806,7 +820,7 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		if (!daytonaSandbox) throw new Error(`no Daytona sandbox provisioned for project ${projectId}`);
 		const exportPath = '/tmp/vibe-source-export.tar.gz';
 		const result = await daytonaSandbox.process.executeCommand(
-			`tar -czf ${exportPath} ${tarExcludeFlags().map((flag) => `'${flag}'`).join(' ')} -C ${PROJECT_DIR} .`
+			`test ! -e ~/.vibe-restore-pending && tar -czf ${exportPath} ${tarExcludeFlags().map((flag) => `'${flag}'`).join(' ')} -C ${PROJECT_DIR} .`
 		);
 		if (result.exitCode !== 0) throw new Error(`packing the project directory failed:\n${result.result}`);
 		const buffer = await daytonaSandbox.fs.downloadFile(exportPath);
@@ -923,6 +937,12 @@ class DaytonaSandboxProvider implements SandboxProvider {
 				{ timeout: 90 }
 			);
 			isFresh = true;
+			// Mark before any fallible setup: a retry must not mistake a sandbox
+			// created from a pre-populated image for an already-restored workspace.
+			if (options.restoreSnapshot) {
+				const result = await daytonaSandbox.process.executeCommand('touch ~/.vibe-restore-pending');
+				if (result.exitCode !== 0) throw new Error('Could not mark sandbox source restoration pending');
+			}
 		} else if (daytonaSandbox.state !== 'started') {
 			await daytona.start(daytonaSandbox, 60);
 		}
@@ -940,9 +960,26 @@ class DaytonaSandboxProvider implements SandboxProvider {
 
 		await this.ensureOpencodeInstalled(daytonaSandbox);
 		await this.ensureModelConfig(daytonaSandbox);
-		if (isFresh && options.restoreSnapshot) {
-			const snapshot = await options.restoreSnapshot().catch(() => null);
-			if (snapshot) await this.restoreSourceInto(daytonaSandbox, snapshot);
+		{
+			// A marker survives an interrupted or failed restore across retries.
+			const status = await daytonaSandbox.process.executeCommand(
+				'test -f ~/.vibe-restore-pending && echo pending; test -d ~/project && echo project; true'
+			);
+			if (status.exitCode !== 0) throw new Error('Could not determine the sandbox restore state');
+			const pending = status.result?.split(/\s+/).includes('pending') ?? false;
+			const hasProject = status.result?.split(/\s+/).includes('project') ?? false;
+			if (pending && !options.restoreSnapshot) throw new Error('Source restoration is pending but source storage is unavailable');
+			const runMarker = async (command: string) => {
+				const result = await daytonaSandbox.process.executeCommand(command);
+				if (result.exitCode !== 0) throw new Error('Could not update the sandbox restore state');
+			};
+			if (options.restoreSnapshot) await restoreIfNeeded({
+				needed: isFresh || pending || !hasProject,
+				markPending: () => runMarker('touch ~/.vibe-restore-pending'),
+				load: options.restoreSnapshot,
+				restore: (snapshot) => this.restoreSourceInto(daytonaSandbox, snapshot),
+				markComplete: () => runMarker('rm -f ~/.vibe-restore-pending')
+			});
 		}
 		await this.ensureProjectScaffold(daytonaSandbox, projectId, options.kitchenGuidance, options.kitchenSkills);
 

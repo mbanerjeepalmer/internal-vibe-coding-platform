@@ -184,8 +184,12 @@ export class OpencodeSession {
 	}
 
 	async destroySandbox() {
+		const response = await fetch(`/api/kitchen/${this.projectId}`, { method: 'DELETE' });
+		if (!response.ok) {
+			const body = await response.json().catch(() => null) as { message?: string } | null;
+			throw new Error(body?.message ?? 'Could not destroy the sandbox.');
+		}
 		this.dispose();
-		await fetch(`/api/kitchen/${this.projectId}`, { method: 'DELETE' });
 		this.destroyed = true;
 	}
 

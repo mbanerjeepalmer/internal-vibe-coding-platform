@@ -166,8 +166,13 @@
 	async function destroy() {
 		if (!confirm('Destroy this sandbox? This stops (or deletes) it entirely.')) return;
 		destroying = true;
-		await session.destroySandbox();
-		destroying = false;
+		try {
+			await session.destroySandbox();
+		} catch (error) {
+			alert(error instanceof Error ? error.message : 'Could not destroy the sandbox.');
+		} finally {
+			destroying = false;
+		}
 	}
 
 	let appName = $state(data.app.name);
