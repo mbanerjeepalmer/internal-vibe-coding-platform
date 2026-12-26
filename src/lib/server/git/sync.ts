@@ -1,6 +1,6 @@
 import type { AppRepository } from './control-plane.ts';
 import type { GitHubClient, GitPushResult } from './github.ts';
-import { GitSourceError } from './model.ts';
+import { GitSourceError, type GitWorkspaceFile } from './model.ts';
 import { exportWorkspace, replaceWorkspace } from './workspace.ts';
 import type { SandboxProvider, SandboxStartOptions } from '../opencode/sandbox.ts';
 
@@ -30,6 +30,36 @@ async function updatedRepository(store: GitSyncStore) {
 	return store.getRepository();
 }
 
+async function replaceAndMarkSynced(
+	input: SyncInput,
+	cloned: { commit: string; files: GitWorkspaceFile[] },
+	previousFiles: GitWorkspaceFile[]
+) {
+	const expectedBase = input.repository.baseCommit;
+	await replaceWorkspace(input.provider, input.appId, cloned.files, input.options);
+	try {
+		if (await input.store.markSynced(expectedBase, cloned.commit)) return;
+	} catch {
+		// A failed response may arrive after D1 has committed the update.
+	}
+	const current = await input.store.getRepository().catch(() => null);
+	const sameLink = current &&
+		current.createdAt === input.repository.createdAt &&
+		current.owner === input.repository.owner &&
+		current.name === input.repository.name &&
+		current.branch === input.repository.branch;
+	if (sameLink && current.baseCommit === cloned.commit) return;
+	if (sameLink && current.baseCommit === expectedBase) {
+		try {
+			await replaceWorkspace(input.provider, input.appId, previousFiles, input.options);
+		} catch {
+			throw new GitSourceError('Saving the Git base and restoring the previous workspace both failed. Check the workspace before syncing again.', 'API_ERROR', 500);
+		}
+		throw new GitSourceError('Saving the Git base failed. The previous workspace source was restored.', 'REMOTE_CHANGED', 409);
+	}
+	throw new GitSourceError('The Git base could not be confirmed after replacing source. Check the repository and workspace before syncing again.', 'REMOTE_CHANGED', 409);
+}
+
 export async function cloneWorkspace(
 	input: SyncInput & { replaceWorkspace: boolean }
 ): Promise<{ commit: string; repository: AppRepository | null; checkpointWarning: string | null }> {
@@ -44,10 +74,8 @@ export async function cloneWorkspace(
 		);
 	}
 	const cloned = await input.client.clone(input.repository);
-	await replaceWorkspace(input.provider, input.appId, cloned.files, input.options);
-	if (!(await input.store.markSynced(null, cloned.commit))) {
-		throw new GitSourceError('Another sync changed the repository metadata during clone. Reload before continuing.', 'REMOTE_CHANGED', 409);
-	}
+	const previousFiles = await exportWorkspace(input.provider, input.appId);
+	await replaceAndMarkSynced(input, cloned, previousFiles);
 	return {
 		commit: cloned.commit,
 		repository: await updatedRepository(input.store),
@@ -77,10 +105,7 @@ export async function pullWorkspace(
 		throw new GitSourceError('Only a Head Chef can discard uncommitted workspace changes.', 'UNAUTHORIZED', 403);
 	}
 	const cloned = await input.client.clone(input.repository);
-	await replaceWorkspace(input.provider, input.appId, cloned.files, input.options);
-	if (!(await input.store.markSynced(expectedBase, cloned.commit))) {
-		throw new GitSourceError('Another sync changed the repository metadata during pull. Reload before continuing.', 'REMOTE_CHANGED', 409);
-	}
+	await replaceAndMarkSynced(input, cloned, workspaceFiles);
 	return {
 		commit: cloned.commit,
 		discardedChanges: localChanges.length,

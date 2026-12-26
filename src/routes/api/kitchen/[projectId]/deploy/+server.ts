@@ -14,14 +14,12 @@ import { exportWorkspace } from '$lib/server/git/workspace';
 import { GitSourceError } from '$lib/server/git/model';
 import type { AuthEnv } from '$lib/server/auth';
 
-// Resolution order mirrors resolveDefaultModel's Kitchen-override pattern:
-// a Kitchen's own CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID (stored as
-// Kitchen secrets, deploy-only) beats the platform-wide Worker secret.
+// Wrangler runs in the App sandbox. Only a Kitchen-owned credential pair may cross that boundary.
 async function cfCreds(db: D1Database, kitchenId: string, platform: App.Platform | undefined) {
 	const keyMaterial = platform?.env?.SECRET_ENCRYPTION_KEY;
 	const kitchenSecrets = keyMaterial ? await effectiveKitchenSecrets(db, kitchenId, keyMaterial) : {};
-	const token = kitchenSecrets.CLOUDFLARE_API_TOKEN ?? platform?.env?.CLOUDFLARE_API_TOKEN;
-	const accountId = kitchenSecrets.CLOUDFLARE_ACCOUNT_ID ?? platform?.env?.CLOUDFLARE_ACCOUNT_ID;
+	const token = kitchenSecrets.CLOUDFLARE_API_TOKEN;
+	const accountId = kitchenSecrets.CLOUDFLARE_ACCOUNT_ID;
 	if (!token || !accountId) return null;
 	return { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId };
 }
@@ -32,8 +30,8 @@ export const POST: RequestHandler = async (event) => {
 		const creds = await cfCreds(db, app.kitchenId, event.platform);
 		if (!creds) {
 			return json(
-				{ success: false, log: 'Missing CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID.' },
-				{ status: 500 }
+				{ success: false, log: 'Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Kitchen secrets to manage this deployment.' },
+				{ status: 409 }
 			);
 		}
 		const secrets = await effectiveAppSecrets(db, app.id, event.platform?.env.SECRET_ENCRYPTION_KEY);
@@ -117,8 +115,8 @@ export const DELETE: RequestHandler = async (event) => {
 	const creds = await cfCreds(db, app.kitchenId, event.platform);
 	if (!creds) {
 		return json(
-			{ success: false, log: 'Missing CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID.' },
-			{ status: 500 }
+			{ success: false, log: 'Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Kitchen secrets to manage this deployment.' },
+			{ status: 409 }
 		);
 	}
 	const storage = await getAppStorage(db, app.id);

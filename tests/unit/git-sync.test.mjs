@@ -136,6 +136,38 @@ test('confirmed dirty pull reports discarded changes', async () => {
   assert.deepEqual(calls.map((call) => call[0]), ['clone', 'replace', 'mark', 'checkpoint']);
 });
 
+test('clone restores previous source when D1 rejects the new base', async () => {
+  const { input, calls } = fixture({ base: null, markResult: false });
+  await assert.rejects(
+    () => cloneWorkspace({ ...input, replaceWorkspace: true }),
+    { code: 'REMOTE_CHANGED' }
+  );
+  assert.deepEqual(calls.map((call) => call[0]), ['clone', 'replace', 'mark', 'replace']);
+  assert.equal(calls[3][3][0].path, 'local.txt');
+});
+
+test('pull restores previous source when D1 fails before committing', async () => {
+  const { input, calls } = fixture();
+  input.store.markSynced = async () => { throw new Error('D1 unavailable'); };
+  await assert.rejects(
+    () => pullWorkspace({ ...input, discardChanges: false, canDiscard: false }),
+    { code: 'REMOTE_CHANGED' }
+  );
+  assert.equal(calls.at(-1)[3][0].path, 'local.txt');
+});
+
+test('pull keeps new source when D1 committed despite a failed response', async () => {
+  const { input, calls } = fixture();
+  const markSynced = input.store.markSynced;
+  input.store.markSynced = async (...args) => {
+    await markSynced(...args);
+    throw new Error('Response lost');
+  };
+  const result = await pullWorkspace({ ...input, discardChanges: false, canDiscard: false });
+  assert.equal(result.repository.baseCommit, B);
+  assert.deepEqual(calls.map((call) => call[0]), ['clone', 'replace', 'mark', 'checkpoint']);
+});
+
 test('push uses the recorded base and current user author', async () => {
   const fixtureState = fixture();
   const author = { name: 'Chef', email: 'chef@example.com' };
