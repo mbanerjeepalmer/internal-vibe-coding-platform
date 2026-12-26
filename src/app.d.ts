@@ -14,6 +14,9 @@ declare global {
 		DAYTONA_API_KEY: string;
 		CLOUDFLARE_API_TOKEN: string;
 		CLOUDFLARE_ACCOUNT_ID: string;
+		/** GitHub OAuth application used only for explicit account linking. */
+		GITHUB_CLIENT_ID?: string;
+		GITHUB_CLIENT_SECRET?: string;
 		/** Independent AES-GCM key material for control-plane secret ciphertext. */
 		SECRET_ENCRYPTION_KEY?: string;
 	}

@@ -24,15 +24,18 @@ function parsePath(raw: string | null | undefined) {
 // the same SandboxStartOptions as /models, /session and /prompt — otherwise
 // a previously saved source snapshot could silently never get restored.
 export const GET: RequestHandler = async (event) => {
-	const { db, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireAppAccess(event);
 	const path = parsePath(event.url.searchParams.get('path'));
-	const options = await resolveSandboxStartOptions(db, app, event.platform);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
 	const entries = await getSandboxProvider(event.platform).listFiles(app.id, path, options);
 	return json({ path, entries });
 };
 
 export const POST: RequestHandler = async (event) => {
-	const { db, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireAppAccess(event);
 	const formData = await event.request.formData();
 	const dir = parsePath(typeof formData.get('path') === 'string' ? (formData.get('path') as string) : '');
 
@@ -43,7 +46,10 @@ export const POST: RequestHandler = async (event) => {
 	}
 
 	const sandboxProvider = getSandboxProvider(event.platform);
-	const options = await resolveSandboxStartOptions(db, app, event.platform);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
 	const written: string[] = [];
 	for (const file of files) {
 		if (file.size > MAX_FILE_BYTES) {

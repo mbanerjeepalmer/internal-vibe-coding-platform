@@ -11,11 +11,13 @@
 		"check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "playwright test",
+		"test:unit": "node --experimental-strip-types --test tests/unit/*.test.mjs",
 		"snapshot:build": "node --env-file=.dev.vars scripts/build-daytona-snapshot.ts"
 	},
 	"dependencies": {
 		"@daytona/sdk": "^0.207.0",
 		"better-auth": "^1.7.2",
+		"jsonc-parser": "^3.3.1",
 		"resend": "^6.25.0"
 	},
 	"devDependencies": {
@@ -29,7 +31,7 @@
 		"svelte-check": "^4.6.0",
 		"tailwindcss": "^4.3.0",
 		"typescript": "^6.0.3",
-		"vite": "8.0.16",
+		"vite": "^8.4.6",
 		"wrangler": "^4.127.1"
 	}
 }

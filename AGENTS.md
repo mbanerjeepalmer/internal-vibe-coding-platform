@@ -117,15 +117,22 @@ should move there instead of living only in the generic starter.
    raw `projectId` URL handling to server-authorised app selection.
 3. Give each App a durable branch in the organisation repository before its
    sandbox is started. Sandboxes are disposable; Git holds source/history.
-   **Landed with a Cloudflare-only alternative instead of GitHub**: each
-   App's project directory is snapshotted as a gzip tarball into the
-   `APP_SOURCE` R2 bucket (see `src/lib/server/app-source.ts` and
+   **Git-backed Apps are implemented on `feat/git-repositories`**, pending PR
+   and live verification: `migrations/0012_git_repositories.sql`, the
+   server-only modules under `src/lib/server/git/`, and the App sidebar's
+   `GitPanel.svelte` support explicit GitHub OAuth linking, repository
+   create/import, confirmed clone, clean-or-confirmed pull, expected-head
+   non-forced push, and clean-commit deploy metadata. Tokens stay encrypted
+   in Better Auth and never enter sandboxes. See `docs/git-repositories.md`
+   for OAuth setup, safety limits, rollout, and unsupported content. The
+   Cloudflare workspace bridge still needs its replacement implementation.
+   R2 remains the recovery mechanism for uncommitted work: each App's project
+   directory is snapshotted as a gzip tarball into the `APP_SOURCE` bucket
+   (see `src/lib/server/app-source.ts` and
    `SandboxProvider.exportSource`/`SandboxStartOptions.restoreSnapshot` in
    `opencode/sandbox.ts`) on deploy success and before sandbox teardown, plus
-   on demand from the App page. A brand-new sandbox restores the latest
-   snapshot before starter files are written. Revisit a real Git-backed
-   version (durable history, diffing, GitHub) if that's still wanted later —
-   this only gives "nothing is lost," not source history.
+   on demand from the App page. Git checkpoints are tagged with their base
+   commit; snapshot-only Apps retain the previous R2-only restore behavior.
 4. Add Kitchen/App secret UI and encrypted storage. Kitchen variables are
    inherited by its Apps; App variables override the same name. Tell agents
    only variable names (for example `GOOGLE_MAPS_API_KEY`) and inject values at

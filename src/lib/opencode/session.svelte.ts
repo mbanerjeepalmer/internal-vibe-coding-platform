@@ -55,7 +55,7 @@ export class OpencodeSession {
 	destroyed = $state(false);
 	deploying = $state(false);
 	deployed = $state(false);
-	deployResult = $state<{ action: 'deploy' | 'undeploy'; success: boolean; log: string; url?: string } | null>(
+	deployResult = $state<{ action: 'deploy' | 'undeploy'; success: boolean; log: string; url?: string; revision?: string | null } | null>(
 		null
 	);
 	savingSource = $state(false);
@@ -191,7 +191,7 @@ export class OpencodeSession {
 			const res = await fetch(`/api/kitchen/${this.projectId}/deploy`, {
 				method: action === 'deploy' ? 'POST' : 'DELETE'
 			});
-			const body = (await res.json()) as { success: boolean; log: string; url?: string };
+			const body = (await res.json()) as { success: boolean; log: string; url?: string; revision?: string | null };
 			this.deployResult = { action, ...body };
 			if (body.success) this.deployed = action === 'deploy';
 		} catch (err) {

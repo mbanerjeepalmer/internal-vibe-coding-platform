@@ -9,6 +9,8 @@ export type AuthEnv = Pick<Env, 'DB'> & {
 	BETTER_AUTH_URL?: string;
 	RESEND_API_KEY?: string;
 	RESEND_FROM_EMAIL?: string;
+	GITHUB_CLIENT_ID?: string;
+	GITHUB_CLIENT_SECRET?: string;
 };
 
 function requireSecret(env: AuthEnv, name: keyof AuthEnv): string {
@@ -27,11 +29,37 @@ function requireSecret(env: AuthEnv, name: keyof AuthEnv): string {
 export function createAuth(env: AuthEnv, requestOrigin: string) {
 	const from = requireSecret(env, 'RESEND_FROM_EMAIL');
 	const resend = new Resend(requireSecret(env, 'RESEND_API_KEY'));
+	const githubClientId = env.GITHUB_CLIENT_ID?.trim();
+	const githubClientSecret = env.GITHUB_CLIENT_SECRET?.trim();
+	if (Boolean(githubClientId) !== Boolean(githubClientSecret)) {
+		throw new Error('GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET must be configured together.');
+	}
 
 	return betterAuth({
 		database: env.DB,
 		secret: requireSecret(env, 'BETTER_AUTH_SECRET'),
 		baseURL: env.BETTER_AUTH_URL ?? requestOrigin,
+		account: {
+			encryptOAuthTokens: true,
+			accountLinking: {
+				enabled: true,
+				// GitHub is for an authenticated user to connect explicitly, not an
+				// implicit sign-in/link path based only on a matching email address.
+				disableImplicitLinking: true,
+				allowDifferentEmails: true,
+				trustedProviders: ['github']
+			}
+		},
+		socialProviders: githubClientId && githubClientSecret
+			? {
+					github: {
+						clientId: githubClientId,
+						clientSecret: githubClientSecret,
+						scope: ['repo'],
+						disableSignUp: true
+					}
+				}
+			: {},
 		emailAndPassword: {
 			enabled: false
 		},

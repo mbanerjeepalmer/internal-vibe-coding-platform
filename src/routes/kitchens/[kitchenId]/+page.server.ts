@@ -21,11 +21,20 @@ function db(platform: App.Platform | undefined) {
 	return platform.env.DB;
 }
 
-async function resyncAwakeAppSandboxes(database: D1Database, kitchenId: string, platform: App.Platform | undefined) {
+async function resyncAwakeAppSandboxes(
+	database: D1Database,
+	kitchenId: string,
+	platform: App.Platform | undefined,
+	userId: string,
+	requestOrigin: string
+) {
 	const apps = await database
-		.prepare('SELECT id, agent_guidance AS agentGuidance FROM apps WHERE kitchen_id = ?')
+		.prepare(
+			`SELECT a.id, a.kitchen_id AS kitchenId, k.agent_guidance AS agentGuidance, a.current_revision AS currentRevision
+			 FROM apps a JOIN kitchens k ON k.id = a.kitchen_id WHERE a.kitchen_id = ?`
+		)
 		.bind(kitchenId)
-		.all<{ id: string; agentGuidance: string }>();
+		.all<{ id: string; kitchenId: string; agentGuidance: string; currentRevision: string | null }>();
 	const provider = getSandboxProvider(platform);
 	await Promise.all(
 		apps.results.map(async (app) => {
@@ -33,8 +42,10 @@ async function resyncAwakeAppSandboxes(database: D1Database, kitchenId: string, 
 			if (!awake) return;
 			const options = await resolveSandboxStartOptions(
 				database,
-				{ id: app.id, kitchenId, agentGuidance: app.agentGuidance },
-				platform
+				app,
+				platform,
+				undefined,
+				{ userId, requestOrigin }
 			);
 			await provider.getOrCreateSandbox(app.id, options).catch(() => {});
 		})
@@ -75,7 +86,7 @@ export const actions: Actions = {
 		redirect(303, `/apps/${appId}`);
 	},
 
-	saveGuidance: async ({ request, locals, platform, params }) => {
+	saveGuidance: async ({ request, locals, platform, params, url }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
 		const database = db(platform);
 		const guidance = String((await request.formData()).get('guidance') ?? '').trim();
@@ -84,7 +95,7 @@ export const actions: Actions = {
 		}
 		try {
 			await setKitchenAgentGuidance(database, locals.user.id, params.kitchenId, guidance);
-			await resyncAwakeAppSandboxes(database, params.kitchenId, platform);
+			await resyncAwakeAppSandboxes(database, params.kitchenId, platform, locals.user.id, url.origin);
 		} catch (cause) {
 			return fail(403, { message: cause instanceof Error ? cause.message : String(cause) });
 		}
@@ -104,14 +115,14 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
-	saveSkills: async ({ request, locals, platform, params }) => {
+	saveSkills: async ({ request, locals, platform, params, url }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
 		const database = db(platform);
 		const form = await request.formData();
 		const skillIds = form.getAll('skillIds').map(String);
 		try {
 			await setKitchenSkills(database, locals.user.id, params.kitchenId, skillIds);
-			await resyncAwakeAppSandboxes(database, params.kitchenId, platform);
+			await resyncAwakeAppSandboxes(database, params.kitchenId, platform, locals.user.id, url.origin);
 		} catch (cause) {
 			return fail(403, { message: cause instanceof Error ? cause.message : String(cause) });
 		}

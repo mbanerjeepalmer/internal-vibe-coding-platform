@@ -1,6 +1,7 @@
 import type { RequestHandler } from './$types';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { requireAppAccess } from '$lib/server/authz';
+import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 // Proxies an arbitrary port inside a project's sandbox (e.g. a dev server the
 // agent started) same-origin, the same way the opencode SSE stream is proxied.
@@ -17,8 +18,14 @@ const proxy: RequestHandler = async (event) => {
 		return new Response('invalid port', { status: 400 });
 	}
 
-	const { app } = await requireAppAccess(event);
-	const target = await getSandboxProvider(event.platform).getPreviewUrl(app.id, port);
+	const { db, user, app } = await requireAppAccess(event);
+	const provider = getSandboxProvider(event.platform);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
+	await provider.getOrCreateSandbox(app.id, options);
+	const target = await provider.getPreviewUrl(app.id, port);
 	const upstreamUrl = new URL(`${target.url}/${params.path ?? ''}${url.search}`);
 
 	const proxied = new Request(upstreamUrl, {

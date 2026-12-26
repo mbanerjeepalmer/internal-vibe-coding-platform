@@ -1,9 +1,37 @@
 # Next-phase status
 
-Date: 2026-11-29  
+Date: 2026-12-25 (updated from the 2026-11-29 baseline below)
 Worktree: `/Users/mbp/Projects/internal-vibe-coding-platform`
 
-## User decisions applied
+## Current increment: Git-backed Apps
+
+Branch `feat/git-repositories` implements the Git source/history foundation:
+explicit GitHub OAuth account linking, encrypted token storage, repository
+create/link, confirmed clone, clean-or-confirmed pull, expected-head non-forced
+push, revision-tagged R2 recovery, clean-commit deploy checks, and an App
+sidebar workflow. See `docs/git-repositories.md` for exact semantics, limits,
+OAuth setup, and remaining live verification.
+
+Local results: `npm run check` passes (13 pre-existing warnings), all unit
+tests pass, the Playwright suite passes, and the production build passes.
+Migration `0012_git_repositories.sql` is applied **locally only**. No remote
+migration, production deployment, OAuth flow, real GitHub repository mutation,
+or live Daytona/Cloudflare vertical slice has been performed.
+
+The browser test harness now starts Vite with `SANDBOX_PROVIDER=local`, and
+the display-name test waits for hydration, fixing the two audit-time failures.
+Non-breaking dependency audit fixes and Vite 8.4.6 are included; the remaining
+six low/moderate/high advisories need separately tested major SvelteKit and
+Daytona upgrades. No critical advisories remain in the reported audit.
+
+Remaining before claiming Git support production-ready: GitHub OAuth secrets,
+live OAuth/repository/deploy verification, protected/revoked-account tests,
+Cloudflare bridge replacement implementation, diff/history/PR UX, and narrower
+selected-repository credentials.
+
+## Earlier baseline (2026-11-29)
+
+### User decisions applied
 
 - Support **both** Daytona and Cloudflare sandbox providers. Cloudflare first; Pi Durable after Cloudflare is stable.
 - GitHub durable source after Cloudflare.
@@ -42,7 +70,7 @@ Worktree: `/Users/mbp/Projects/internal-vibe-coding-platform`
 
 ### After Cloudflare stable
 - **Pi Durable spike**: configurable agent option; tools, streaming, model creds, cancellation, session/workspace recovery; keep OpenCode working until parity.
-- **GitHub durable source**: connect/import repo+branch, commit/push/PR/conflicts, restore semantics including uncommitted work/history. R2 snapshots are source-only, not Git backups.
+- **GitHub follow-up**: live verification plus diff/history/PR/conflict UX. The core clone/pull/push/recovery increment is described above; R2 remains source-only recovery, not a Git backup.
 - **Deploy/naming/routing**: slug/routing spike (`apps.vibe.kitchen`), preview/prod isolation, server-side target ownership validation, migration partial-failure recovery/UI.
 - **Multiplayer**: out of scope for now.
 

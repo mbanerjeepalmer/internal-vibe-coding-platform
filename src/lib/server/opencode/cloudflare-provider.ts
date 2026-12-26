@@ -1,5 +1,6 @@
 import type { FileEntry, PreviewTarget, Sandbox, SandboxProvider, SandboxStartOptions } from './sandbox.ts';
 import { cloudflareProject } from './cloudflare-project.ts';
+import { parseGzipTarArchive } from '../git/archive.ts';
 
 /**
  * Operations provided by an app-scoped Durable Object. Provisioning must be
@@ -13,6 +14,7 @@ export interface CloudflareWorkspaceBridge {
 	needsProvisioning(): Promise<boolean>;
 	provision(snapshot: Uint8Array | null): Promise<void>;
 	start(options: {
+		sourceMode?: 'snapshot' | 'git';
 		kitchenGuidance?: string;
 		kitchenSkills?: SandboxStartOptions['kitchenSkills'];
 		environment?: Record<string, string>;
@@ -22,6 +24,7 @@ export interface CloudflareWorkspaceBridge {
 	listFiles(path: string): Promise<FileEntry[]>;
 	writeFile(path: string, content: Uint8Array): Promise<void>;
 	exportSource(): Promise<Uint8Array>;
+	replaceSourceFromArchive?(archive: Uint8Array): Promise<void>;
 }
 
 export interface CloudflareWorkspaceNamespace {
@@ -65,6 +68,7 @@ export class CloudflareWorkspaceProvider implements SandboxProvider {
 					await bridge.provision(snapshot);
 				}
 				await bridge.start({
+					sourceMode: options.sourceMode,
 					kitchenGuidance: options.kitchenGuidance,
 					kitchenSkills: options.kitchenSkills,
 					environment: options.environment
@@ -107,6 +111,15 @@ export class CloudflareWorkspaceProvider implements SandboxProvider {
 	}
 	async exportSource(id: string): Promise<Uint8Array> {
 		return this.bridge(id).exportSource();
+	}
+	async replaceSourceFromArchive(id: string, archive: Uint8Array, options: SandboxStartOptions = {}) {
+		const bridge = this.bridge(id);
+		if (!bridge.replaceSourceFromArchive) {
+			throw new Error('This Cloudflare workspace bridge does not support Git workspace replacement yet.');
+		}
+		await parseGzipTarArchive(archive);
+		await this.getOrCreateSandbox(id, options);
+		await bridge.replaceSourceFromArchive(archive);
 	}
 	async deployProject() {
 		return {

@@ -3,10 +3,15 @@ import type { RequestHandler } from './$types';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { interruptSession } from '$lib/server/opencode/client';
 import { requireActiveAppSession } from '$lib/server/authz';
+import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 export const POST: RequestHandler = async (event) => {
-	const { app } = await requireActiveAppSession(event);
-	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id);
+	const { db, user, app } = await requireActiveAppSession(event);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
+	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	await interruptSession(sandbox, event.params.sessionId);
 	return json({ ok: true });
 };

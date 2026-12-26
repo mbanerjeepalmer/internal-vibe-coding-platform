@@ -36,7 +36,7 @@ export const actions: Actions = {
 		return { success: true };
 	},
 
-	saveAppSkill: async ({ request, locals, platform, params }) => {
+	saveAppSkill: async ({ request, locals, platform, params, url }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
 		const db = platform?.env.DB;
 		if (!db) return fail(500, { message: 'Cloudflare D1 is required for the control plane.' });
@@ -54,7 +54,10 @@ export const actions: Actions = {
 			const { resolveSandboxStartOptions } = await import('$lib/server/sandbox-context');
 			const provider = getSandboxProvider(platform);
 			if (await provider.isSandboxAwake(params.appId).catch(() => false)) {
-				const options = await resolveSandboxStartOptions(db, app, platform);
+				const options = await resolveSandboxStartOptions(db, app, platform, undefined, {
+					userId: locals.user.id,
+					requestOrigin: url.origin
+				});
 				await provider.getOrCreateSandbox(params.appId, options).catch(() => {});
 			}
 		} catch (err) {
