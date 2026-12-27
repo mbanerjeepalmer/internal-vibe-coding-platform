@@ -1,0 +1,14 @@
+{
+	// Local-only identity. Vibe Kitchen replaces this at deployment time.
+	"name": "vibe-kitchen-local",
+	"main": "index.js",
+	"compatibility_date": "2026-12-27",
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "vibe-kitchen-local",
+			"database_id": "00000000-0000-0000-0000-000000000000",
+			"migrations_dir": "migrations"
+		}
+	]
+}
