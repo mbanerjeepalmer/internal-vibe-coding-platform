@@ -9,9 +9,10 @@ Branch `feat/implement-worker-contract` implements the portable contract at
 `POST /api/kitchen/[projectId]/deploy/commit`: exact-SHA download and validation,
 platform-owned config, a serialized fixed-step container runner, D1 migrations,
 runtime-secret reconciliation, HTTP smoke checks, and deployed-SHA metadata.
-The legacy workspace path remains unchanged for compatibility. Production
-rollout and the authenticated external-repository vertical slice are pending;
-local Docker daemon access is currently unavailable. See
+The legacy workspace path remains unchanged for compatibility. The isolated
+external-repository vertical slice passed with two exact SHAs, D1 persistence,
+secret rotation/deletion, static assets, and log-redaction checks. Production
+rollout and the interactive GitHub OAuth flow remain pending. See
 `docs/worker-contract.md` for the API and verification requirements.
 
 ## Previous increment: Git-backed Apps

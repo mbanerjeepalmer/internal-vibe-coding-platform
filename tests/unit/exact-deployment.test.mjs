@@ -230,15 +230,21 @@ test('a missing repository fails before downloading source', async () => {
 test('HTTP smoke checks are restricted to Workers URLs and retry transient failures', async () => {
   await assert.rejects(() => checkDeployedWorker('https://example.com', async () => new Response('no')), /non-Workers URL/);
   let calls = 0;
+  let requestedPath;
+  let cacheControl;
   const result = await checkDeployedWorker(
     'https://vibe-app.example.workers.dev',
-    async () => {
+    async (input, init) => {
       calls += 1;
-      return new Response(calls === 1 ? 'unavailable' : 'ok', { status: calls === 1 ? 503 : 200 });
+      requestedPath = new URL(String(input)).pathname;
+      cacheControl = new Headers(init?.headers).get('cache-control');
+      return new Response(calls === 1 ? 'not yet ready' : 'ok', { status: calls === 1 ? 404 : 200 });
     },
     2,
     0
   );
   assert.deepEqual(result, { ok: true, status: 200 });
   assert.equal(calls, 2);
+  assert.equal(requestedPath, '/health');
+  assert.equal(cacheControl, 'no-cache');
 });

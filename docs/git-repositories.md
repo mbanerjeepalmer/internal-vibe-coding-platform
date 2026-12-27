@@ -2,10 +2,10 @@
 
 > **Rollout status, 2026-12-27:** the Git foundation and public Worker contract
 > are deployed. Exact-commit deployment is implemented on
-> `feat/implement-worker-contract`; its production rollout and live vertical
-> slice are pending. See [the Worker contract](./worker-contract.md) for the new
-> deployment API and [the rollout report](./git-repositories-rollout-report.md)
-> for historical context.
+> `feat/implement-worker-contract` and passed an isolated live vertical slice;
+> production rollout and the interactive GitHub OAuth flow are pending. See
+> [the Worker contract](./worker-contract.md) for the new deployment API and
+> [the rollout report](./git-repositories-rollout-report.md) for historical context.
 
 Migration `0012_git_repositories.sql` is applied in production. Live GitHub
 OAuth/repository and OpenCode/Daytona vertical slices have not been performed.

@@ -35,7 +35,8 @@ OpenCode/Daytona workspace.
   finishes; Wrangler must bundle it during deploy. Exact deployment is available
   at `POST /api/kitchen/[projectId]/deploy/commit` and does not use OpenCode or
   Daytona. Local Vite does not emulate this internal Durable Object; use unit
-  tests and a deployed vertical slice for runner verification.
+  tests and a deployed vertical slice for runner verification. The control
+  plane also enables `global_fetch_strictly_public` for same-zone smoke checks.
 - Check which Worker secrets are currently configured in production with
   `npx wrangler secret list` — don't rely on a hardcoded list here, since it
   drifts out of sync with reality. (A hardcoded list in this file once missed

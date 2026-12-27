@@ -99,13 +99,16 @@ export class GitHubClient {
 	constructor(options: GitHubClientOptions) {
 		if (!options.token) throw new GitSourceError('GitHub is not connected.', 'UNAUTHORIZED', 401);
 		this.token = options.token;
-		this.fetchImpl = options.fetch ?? fetch;
+		// Workers native fetch requires its global receiver. Calling it as a
+		// client method otherwise fails with "Illegal invocation".
+		this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
 		this.apiBaseUrl = (options.apiBaseUrl ?? 'https://api.github.com').replace(/\/$/, '');
 	}
 
 	private async raw(path: string, init: RequestInit = {}) {
 		const headers = new Headers(init.headers);
 		headers.set('Accept', 'application/vnd.github+json');
+		headers.set('User-Agent', 'Vibe-Kitchen/1.0');
 		headers.set('Authorization', `Bearer ${this.token}`);
 		headers.set('X-GitHub-Api-Version', API_VERSION);
 		if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json');

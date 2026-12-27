@@ -20,6 +20,8 @@ export type ExactDeploymentContext = {
 	credentials: DeploymentCredentials;
 	requestOrigin: string;
 	commit: string;
+	/** Internal stage marker used for credential-safe failure observability. */
+	stage?: string;
 };
 
 type Runner = { deploy(input: WorkerDeploymentInput): Promise<WorkerDeploymentResult> };
@@ -58,21 +60,23 @@ function validWorkersUrl(value: string): URL {
 /** Retry only the public Workers URL returned by Wrangler, never repository input. */
 export async function checkDeployedWorker(
 	value: string,
-	fetchImpl: typeof fetch = fetch,
-	attempts = 5,
-	delayMs = 1000
+	fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+	attempts = 12,
+	delayMs = 5000
 ): Promise<HealthResult> {
 	const url = validWorkersUrl(value);
+	const healthUrl = new URL('/health', url);
 	let status: number | undefined;
 	for (let attempt = 0; attempt < attempts; attempt += 1) {
 		try {
-			const response = await fetchImpl(url, {
+			const response = await fetchImpl(healthUrl, {
 				redirect: 'follow',
+				headers: { 'cache-control': 'no-cache' },
 				signal: AbortSignal.timeout(10_000)
 			});
 			status = response.status;
 			await response.body?.cancel().catch(() => {});
-			if (response.status < 500) return { ok: true, status };
+			if (response.ok) return { ok: true, status };
 		} catch {
 			// A new workers.dev route can take a few seconds to become reachable.
 		}
@@ -88,6 +92,7 @@ export async function deployExactCommit(
 	context: ExactDeploymentContext,
 	overrides: ExactDeploymentOverrides = {}
 ): Promise<ExactDeploymentResult> {
+	context.stage = 'repository';
 	const commit = validateCommit(context.commit);
 	const getRepository = overrides.getRepository ?? (async (db: D1Database, appId: string) => {
 		const { getAppRepository } = await import('./git/control-plane.ts');
@@ -99,6 +104,7 @@ export async function deployExactCommit(
 	}
 
 	const loadCommit = overrides.loadCommit ?? (async (ref: AppRepository, sha: string) => {
+		context.stage = 'githubAuth';
 		const { gitHubClientForUser } = await import('./git/server.ts');
 		const { client } = await gitHubClientForUser(
 			context.db,
@@ -106,11 +112,15 @@ export async function deployExactCommit(
 			context.user.id,
 			context.requestOrigin
 		);
+		context.stage = 'githubClone';
 		return client.cloneCommit(ref, sha);
 	});
+	context.stage = 'loadCommit';
 	const files = await loadCommit(repository, commit);
 	// Contract validation deliberately precedes D1 creation and container start.
+	context.stage = 'contractValidation';
 	const prepared = await prepareWorkerDeployment(files);
+	context.stage = 'runtimeSecrets';
 	const getSecrets = overrides.getSecrets ?? (async (db: D1Database, appId: string, keyMaterial: string | undefined) => {
 		const { effectiveRuntimeSecrets } = await import('./secrets.ts');
 		return effectiveRuntimeSecrets(db, appId, keyMaterial);
@@ -126,6 +136,7 @@ export async function deployExactCommit(
 			}
 		]);
 	}
+	context.stage = 'storage';
 	const getStorage = overrides.getStorage ?? (async (db: D1Database, appId: string, credentials: DeploymentCredentials) => {
 		const { getOrCreateAppStorage } = await import('./app-storage.ts');
 		return getOrCreateAppStorage(db, appId, credentials);
@@ -143,6 +154,7 @@ export async function deployExactCommit(
 		}
 		return namespace.getByName(`app:${context.app.id.toLowerCase()}`);
 	});
+	context.stage = 'runner';
 	const result = await getRunner().deploy({
 		archive: prepared.archive,
 		deploymentConfig,
@@ -157,6 +169,7 @@ export async function deployExactCommit(
 	if (!result.url) {
 		return { ...base, success: false, log: `${result.log}\nDeployment completed without a Workers URL.` };
 	}
+	context.stage = 'healthCheck';
 	const healthCheck = overrides.healthCheck ?? checkDeployedWorker;
 	const health = await healthCheck(result.url);
 	if (!health.ok) {
@@ -168,6 +181,7 @@ export async function deployExactCommit(
 		};
 	}
 
+	context.stage = 'metadata';
 	const markDeployed = overrides.markDeployed ?? (async (db: D1Database, appId: string, sha: string) => {
 		const { markRepositoryDeployed } = await import('./git/control-plane.ts');
 		return markRepositoryDeployed(db, appId, sha);
@@ -198,6 +212,8 @@ export async function deployExactCommit(
 			// successful deployment into a failure over this best-effort cache.
 		}
 	});
+	context.stage = 'accessCache';
 	await cacheWorkerId();
+	context.stage = 'complete';
 	return { ...base, healthStatus: health.status };
 }

@@ -27,16 +27,18 @@ export const POST: RequestHandler = async (event) => {
 		);
 	}
 
-	try {
-		const result = await deployExactCommit({
+	const deploymentContext = {
 			db,
 			platform: event.platform!,
 			user,
 			app,
 			credentials,
 			requestOrigin: event.url.origin,
-			commit: body.commit
-		});
+			commit: body.commit,
+			stage: undefined as string | undefined
+		};
+	try {
+		const result = await deployExactCommit(deploymentContext);
 		return json(result, { status: result.success ? 200 : 502 });
 	} catch (error) {
 		if (error instanceof WorkerContractError) {
@@ -56,7 +58,10 @@ export const POST: RequestHandler = async (event) => {
 				{ status: error.status }
 			);
 		}
-		console.error('Exact-commit deployment failed unexpectedly');
+		const errorName = error && typeof error === 'object' && 'constructor' in error
+			? error.constructor.name
+			: 'Error';
+		console.error(`Exact-commit deployment failed at stage: ${deploymentContext.stage ?? 'unknown'} (${errorName})`);
 		return json(
 			{ success: false, code: 'API_ERROR', log: 'The exact-commit deployment failed unexpectedly.' },
 			{ status: 500 }
