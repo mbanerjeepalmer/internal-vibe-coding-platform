@@ -1,0 +1,8 @@
+node_modules/
+.wrangler/
+.wrangler.vibe.jsonc
+.dev.vars
+.dev.vars.*
+.env
+.env.*
+.envrc
