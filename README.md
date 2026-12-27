@@ -27,6 +27,7 @@ npm run build
 ## Source and deployment
 
 - `docs/worker-contract.md` and `starter/`: the portable Cloudflare Worker contract and canonical external-agent template. The same document is served publicly at `/contract.md`. Exact deployment uses `POST /api/kitchen/[projectId]/deploy/commit` with a full commit SHA.
+- `docs/worker-contract-handover.md`: current implementation state, live verification evidence, preview resources, and remaining work.
 - `docs/git-repositories.md`: GitHub OAuth setup, clone/pull/push semantics, commit-tagged recovery, deployment authority, limits, and rollout checklist.
 - `docs/secrets-and-access.md`: authentication, roles, secret boundaries, and remaining hardening.
 - `docs/next-phase-status.md`: current increment and earlier platform baseline.
