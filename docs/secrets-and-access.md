@@ -13,13 +13,14 @@ This document describes the current Vibe Kitchen behavior as implemented in this
 
 - Secrets are stored encrypted in D1 (`secrets` table) using AES-GCM with a key derived by SHA-256 from `SECRET_ENCRYPTION_KEY` (`src/lib/server/secrets.ts`). Values are write-only in normal UI flows; APIs return metadata/names, not values.
 - **Scopes**: Kitchen secrets and App secrets. App secrets override same-name Kitchen secrets when resolving effective app environment.
-- **Agent visibility**: `agent_visible` controls whether a secret is forwarded into the coding agent sandbox environment. Deploy-only/platform-operational secrets can be stored as Kitchen secrets with `agent_visible=false`; `effectiveKitchenSecrets` can read them server-side for platform operations, while `effectiveAppSecrets` only returns agent-visible secrets for sandbox/process env injection.
+- **Agent visibility**: `agent_visible` controls only the legacy coding-agent sandbox environment. Deploy-only/platform-operational secrets can be stored as Kitchen secrets with `agent_visible=false`; `effectiveKitchenSecrets` can read them server-side for platform operations, while `effectiveAppSecrets` only returns agent-visible secrets for sandbox/process env injection.
+- **Deployed runtime secrets**: `effectiveRuntimeSecrets` independently resolves all Kitchen/App values with deterministic App overrides. The exact-commit runner reconciles them after deployment and never places them in build `process.env`. `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are reserved for platform operations, filtered from runtime state, and accepted only as Kitchen deploy-only credentials.
 - **Never expose values** in source, committed config, prompts, URLs, browser state, SSE payloads, or logs. Names are safe to discuss.
 
 ## Current protection boundaries / known limits
 
 - **Shell access is not a secret boundary.** Any secret injected into the agent sandbox environment can be read by code running in that sandbox. Prompting/masking is not sufficient. The next-phase spec calls for narrowly scoped, short-lived credentials or platform-mediated actions where possible.
-- **Deploy credentials** come from the Kitchen deploy-only secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The route uses them for server-side deployment operations and passes them to the sandbox Wrangler process.
+- **Deploy credentials** come from the Kitchen deploy-only secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The legacy route passes them to its sandbox Wrangler process. The exact-commit route keeps them in fixed platform deployment steps only; App runtime values are streamed separately to post-deploy secret reconciliation and never share that environment.
 - **GitHub OAuth tokens** stay in Better Auth's `account` table with AES-GCM token encryption enabled. `git_connections` caches only the account id and public username. The server-mediated Git client never sends tokens to sandboxes, browsers, Git URLs, archives, or logs. See `docs/git-repositories.md` for scope and rotation limitations.
 - **Wrangler source config is not deployment authority.** The project contains `wrangler.jsonc`, but deploy/undeploy generates `.wrangler.vibe.jsonc` with the platform-assigned Worker name, workers.dev routing, and App-linked D1 database. Routes, triggers, and account-level bindings from source config are removed. Wrangler runs in the sandbox with the Kitchen-owned Cloudflare token and account ID. Both must be configured as Kitchen secrets for deploy and undeploy. Project build commands can access the Kitchen deploy token.
 - **R2 source snapshots** exclude common sensitive files (`.env`, `.env.*`, `.dev.vars`, `.dev.vars.*`), VCS metadata, dependencies, and build output. This is defense-in-depth, not a guarantee; secrets should still never be written to source files.
@@ -35,9 +36,9 @@ This document describes the current Vibe Kitchen behavior as implemented in this
 
 - [ ] Review encryption key management/rotation for `SECRET_ENCRYPTION_KEY`.
 - [ ] Verify secrets never appear in logs, SSE, error messages, snapshots, exports, or committed files.
-- [ ] Add tests for agent-visible vs deploy-only secret behavior.
-- [ ] Minimise credentials injected into sandbox; prefer platform-mediated deploy/storage actions.
+- [x] Add tests for runtime vs legacy agent-visible secret behavior, reserved platform names, and App overrides.
+- [ ] Minimise credentials injected into the legacy sandbox; the exact-commit path now uses fixed platform-mediated steps.
 - [x] Validate deploy Worker/routing/D1 target outside project-controlled config (live deployment verification still required).
-- [ ] Move build/deploy execution out of the credential-bearing sandbox.
+- [x] Move exact-commit build/deploy execution into a fresh fixed-step container; live vertical slice and legacy cutover remain pending.
 - [ ] Separate dev/preview/prod credentials and databases.
 - [ ] Document member-visible data and least-privilege role matrix.

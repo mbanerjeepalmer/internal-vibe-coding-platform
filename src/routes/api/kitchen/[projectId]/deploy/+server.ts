@@ -3,7 +3,8 @@ import type { RequestHandler } from './$types';
 import { getSandboxProvider, workerNameForApp } from '$lib/server/opencode/sandbox';
 import { requireAppAccess } from '$lib/server/authz';
 import { getAppStorage, getOrCreateAppStorage } from '$lib/server/app-storage';
-import { effectiveAppSecrets, effectiveKitchenSecrets } from '$lib/server/secrets';
+import { effectiveAppSecrets } from '$lib/server/secrets';
+import { getDeployCredentials } from '$lib/server/deploy-credentials';
 import { getWorkerScriptId } from '$lib/server/cloudflare-access';
 import { markSourceSaved } from '$lib/server/control-plane';
 import { saveAppSource } from '$lib/server/app-source';
@@ -14,20 +15,10 @@ import { exportWorkspace } from '$lib/server/git/workspace';
 import { GitSourceError } from '$lib/server/git/model';
 import type { AuthEnv } from '$lib/server/auth';
 
-// Wrangler runs in the App sandbox. Only a Kitchen-owned credential pair may cross that boundary.
-async function cfCreds(db: D1Database, kitchenId: string, platform: App.Platform | undefined) {
-	const keyMaterial = platform?.env?.SECRET_ENCRYPTION_KEY;
-	const kitchenSecrets = keyMaterial ? await effectiveKitchenSecrets(db, kitchenId, keyMaterial) : {};
-	const token = kitchenSecrets.CLOUDFLARE_API_TOKEN;
-	const accountId = kitchenSecrets.CLOUDFLARE_ACCOUNT_ID;
-	if (!token || !accountId) return null;
-	return { CLOUDFLARE_API_TOKEN: token, CLOUDFLARE_ACCOUNT_ID: accountId };
-}
-
 export const POST: RequestHandler = async (event) => {
 	const { db, user, app } = await requireAppAccess(event);
 	try {
-		const creds = await cfCreds(db, app.kitchenId, event.platform);
+		const creds = await getDeployCredentials(db, app.kitchenId, event.platform);
 		if (!creds) {
 			return json(
 				{ success: false, log: 'Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Kitchen secrets to manage this deployment.' },
@@ -112,7 +103,7 @@ export const POST: RequestHandler = async (event) => {
 
 export const DELETE: RequestHandler = async (event) => {
 	const { db, user, app } = await requireAppAccess(event);
-	const creds = await cfCreds(db, app.kitchenId, event.platform);
+	const creds = await getDeployCredentials(db, app.kitchenId, event.platform);
 	if (!creds) {
 		return json(
 			{ success: false, log: 'Set CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in Kitchen secrets to manage this deployment.' },

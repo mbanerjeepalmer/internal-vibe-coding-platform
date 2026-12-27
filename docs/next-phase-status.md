@@ -3,7 +3,18 @@
 Date: 2026-12-27 (updated from the 2026-11-29 baseline below)
 Worktree: `/Users/mbp/Projects/internal-vibe-coding-platform`
 
-## Current increment: Git-backed Apps
+## Current increment: Worker contract implementation
+
+Branch `feat/implement-worker-contract` implements the portable contract at
+`POST /api/kitchen/[projectId]/deploy/commit`: exact-SHA download and validation,
+platform-owned config, a serialized fixed-step container runner, D1 migrations,
+runtime-secret reconciliation, HTTP smoke checks, and deployed-SHA metadata.
+The legacy workspace path remains unchanged for compatibility. Production
+rollout and the authenticated external-repository vertical slice are pending;
+local Docker daemon access is currently unavailable. See
+`docs/worker-contract.md` for the API and verification requirements.
+
+## Previous increment: Git-backed Apps
 
 Branch `feat/git-repositories` implements the Git source/history foundation:
 explicit GitHub OAuth account linking, encrypted token storage, repository
@@ -12,13 +23,10 @@ push, revision-tagged R2 recovery, clean-commit deploy checks, and an App
 sidebar workflow. See `docs/git-repositories.md` for exact semantics, limits,
 OAuth setup, and remaining live verification.
 
-Current status: PR #12 is open and mergeable with green CI. Local typecheck
-passes (13 pre-existing warnings), all 46 unit tests pass, and the production
-build and Wrangler dry-run pass. Playwright reports 7 passed with 1 skipped.
-Migration `0012_git_repositories.sql` is applied **locally only**. No remote
-migration, production deployment, OAuth flow, real GitHub repository mutation,
-or live Daytona/Cloudflare vertical slice has been performed. Production Worker
-deployment is the current focus; live OpenCode/Daytona verification is deferred.
+Status: PR #12 merged as `754331b` and deployed through green CI. Migration
+`0012_git_repositories.sql` is applied in production. The public contract later
+shipped through PR #13 as `7553b1d`. Live GitHub OAuth/repository and
+OpenCode/Daytona vertical slices remain unverified.
 
 The browser test harness now starts Vite with `SANDBOX_PROVIDER=local`, and
 the display-name test waits for hydration, fixing the two audit-time failures.

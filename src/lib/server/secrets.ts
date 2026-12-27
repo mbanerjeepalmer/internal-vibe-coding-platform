@@ -1,5 +1,9 @@
 import { error } from '@sveltejs/kit';
-import { getAppAccess } from './control-plane';
+
+async function appAccess(db: D1Database, userId: string, appId: string) {
+	const { getAppAccess } = await import('./control-plane.ts');
+	return getAppAccess(db, userId, appId);
+}
 
 export type SecretScope = 'kitchen' | 'app';
 export type SecretMetadata = {
@@ -16,6 +20,7 @@ export type SecretMetadata = {
 };
 
 const namePattern = /^[A-Z][A-Z0-9_]{0,127}$/;
+const PLATFORM_CREDENTIAL_NAMES = new Set(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -72,6 +77,29 @@ export async function effectiveAppSecrets(db: D1Database, appId: string, keyMate
 }
 
 /**
+ * Resolve the complete runtime environment for an App's deployed Worker.
+ * Unlike the legacy sandbox helper, `agent_visible` has no effect here:
+ * runtime injection is reconciled by the platform after deployment, and App
+ * values deterministically override same-name Kitchen values.
+ */
+export async function effectiveRuntimeSecrets(db: D1Database, appId: string, keyMaterial: string | undefined) {
+	const key = requireKey(keyMaterial);
+	const app = await db.prepare('SELECT kitchen_id AS kitchenId FROM apps WHERE id = ?').bind(appId).first<{ kitchenId: string }>();
+	if (!app) throw new Error('App not found.');
+	const [kitchenRows, appRows] = await Promise.all([
+		db.prepare('SELECT name, ciphertext, iv FROM secrets WHERE kitchen_id = ?').bind(app.kitchenId).all<{ name: string; ciphertext: string; iv: string }>(),
+		db.prepare('SELECT name, ciphertext, iv FROM secrets WHERE app_id = ?').bind(appId).all<{ name: string; ciphertext: string; iv: string }>()
+	]);
+	const [kitchen, own] = await Promise.all([
+		decryptRows(kitchenRows.results, key),
+		decryptRows(appRows.results, key)
+	]);
+	const runtime = { ...kitchen, ...own };
+	for (const name of PLATFORM_CREDENTIAL_NAMES) delete runtime[name];
+	return runtime;
+}
+
+/**
  * Every secret on a Kitchen, regardless of `agent_visible` — for
  * platform-operational server code (e.g. the deploy route) that runs outside
  * the agent's sandbox entirely and so can safely see a deploy-only secret.
@@ -88,7 +116,7 @@ export async function effectiveKitchenSecrets(db: D1Database, kitchenId: string,
 }
 
 export async function listAppSecrets(db: D1Database, userId: string, appId: string) {
-	const app = await getAppAccess(db, userId, appId);
+	const app = await appAccess(db, userId, appId);
 	if (!app) throw error(404, 'App not found.');
 	const [kitchen, own] = await Promise.all([
 		db.prepare('SELECT id, name, agent_visible AS agentVisible, created_at AS createdAt, updated_at AS updatedAt FROM secrets WHERE kitchen_id = ? ORDER BY name').bind(app.kitchenId).all<Omit<SecretMetadata, 'scope'>>(),
@@ -118,8 +146,11 @@ export async function saveSecret(
 	agentVisible = true
 ) {
 	if (!namePattern.test(name)) throw error(400, 'Secret names must be uppercase environment-variable names.');
+	if (PLATFORM_CREDENTIAL_NAMES.has(name) && (scope !== 'kitchen' || agentVisible)) {
+		throw error(400, `${name} is reserved for platform deployment credentials; store it only as a Kitchen deploy-only secret.`);
+	}
 	if (!value) throw error(400, 'Enter a secret value.');
-	const app = await getAppAccess(db, userId, appId);
+	const app = await appAccess(db, userId, appId);
 	if (!app) throw error(404, 'App not found.');
 	if (scope === 'kitchen' && app.role !== 'head_chef') throw error(403, 'Only a Head Chef can manage Kitchen secrets.');
 	const encrypted = await encrypt(value, requireKey(keyMaterial));
@@ -135,7 +166,7 @@ export async function saveSecret(
 }
 
 export async function deleteSecret(db: D1Database, userId: string, appId: string, scope: SecretScope, name: string) {
-	const app = await getAppAccess(db, userId, appId);
+	const app = await appAccess(db, userId, appId);
 	if (!app) throw error(404, 'App not found.');
 	if (scope === 'kitchen' && app.role !== 'head_chef') throw error(403, 'Only a Head Chef can manage Kitchen secrets.');
 	await db.prepare(`DELETE FROM secrets WHERE ${scope === 'kitchen' ? 'kitchen_id' : 'app_id'} = ? AND name = ?`)
