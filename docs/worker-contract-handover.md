@@ -21,12 +21,12 @@ Current production checks:
 | Item | Current state |
 |---|---|
 | Local branch | `feat/implement-worker-contract` |
-| Local worktree | Clean at `5a5d605108bc81d1b6c12f7ae35b0ed6515d08fb` |
-| Remote feature branch | Same commit, `5a5d605` |
+| Local worktree | Clean at the time of writing; run `git log -1` for the current head |
+| Remote feature branch | Synchronized with the local branch at the time of writing |
 | PR | #14, open, not draft, mergeable, `CLEAN` |
-| Latest feature commits | `13b0cb1` implementation, `5a5d605` Workers fixes and live verification |
-| Latest CI | Run `52120237558`, completed successfully |
-| CI evidence | [Run 52120237558](https://github.com/mbanerjeepalmer/internal-vibe-coding-platform/actions/runs/52120237558) |
+| Main implementation commits | `13b0cb1` implementation, `5a5d605` Workers fixes and live verification, `01d3a54` handover note |
+| Latest CI | See the PR’s authoritative `statusCheckRollup`; implementation run `52120237558` and handover run `52124375395` both passed |
+| CI evidence | [Implementation run](https://github.com/mbanerjeepalmer/internal-vibe-coding-platform/actions/runs/52120237558) and [handover run](https://github.com/mbanerjeepalmer/internal-vibe-coding-platform/actions/runs/52124375395) |
 | Production `main` | `7553b1d39edaa97c891b8ebfa493fce8e6c0093a` |
 | Earlier merged work | PR #12 at `754331b` (Git foundation), PR #13 at `7553b1d` (contract foundation and public document) |
 
