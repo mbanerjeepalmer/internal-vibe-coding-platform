@@ -1,6 +1,6 @@
 # Next-phase status
 
-Date: 2026-12-25 (updated from the 2026-11-29 baseline below)
+Date: 2026-12-27 (updated from the 2026-11-29 baseline below)
 Worktree: `/Users/mbp/Projects/internal-vibe-coding-platform`
 
 ## Current increment: Git-backed Apps
@@ -12,11 +12,13 @@ push, revision-tagged R2 recovery, clean-commit deploy checks, and an App
 sidebar workflow. See `docs/git-repositories.md` for exact semantics, limits,
 OAuth setup, and remaining live verification.
 
-Local results: `npm run check` passes (13 pre-existing warnings), all unit
-tests pass, the Playwright suite passes, and the production build passes.
+Current status: PR #12 is open and mergeable with green CI. Local typecheck
+passes (13 pre-existing warnings), all 46 unit tests pass, and the production
+build and Wrangler dry-run pass. Playwright reports 7 passed with 1 skipped.
 Migration `0012_git_repositories.sql` is applied **locally only**. No remote
 migration, production deployment, OAuth flow, real GitHub repository mutation,
-or live Daytona/Cloudflare vertical slice has been performed.
+or live Daytona/Cloudflare vertical slice has been performed. Production Worker
+deployment is the current focus; live OpenCode/Daytona verification is deferred.
 
 The browser test harness now starts Vite with `SANDBOX_PROVIDER=local`, and
 the display-name test waits for hydration, fixing the two audit-time failures.

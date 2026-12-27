@@ -117,8 +117,9 @@ should move there instead of living only in the generic starter.
    raw `projectId` URL handling to server-authorised app selection.
 3. Give each App a durable branch in the organisation repository before its
    sandbox is started. Sandboxes are disposable; Git holds source/history.
-   **Git-backed Apps are implemented on `feat/git-repositories`**, pending PR
-   and live verification: `migrations/0012_git_repositories.sql`, the
+   **Git-backed Apps are implemented on `feat/git-repositories`** and under
+   review in PR #12; production deployment and live verification are pending:
+   `migrations/0012_git_repositories.sql`, the
    server-only modules under `src/lib/server/git/`, and the App sidebar's
    `GitPanel.svelte` support explicit GitHub OAuth linking, repository
    create/import, confirmed clone, clean-or-confirmed pull, expected-head

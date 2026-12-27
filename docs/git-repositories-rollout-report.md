@@ -1,8 +1,15 @@
 # Git-backed Apps: implementation and rollout report
 
-Date: 2026-12-26  
-Local branch: `feat/git-repositories`  
-Implementation commit under review: `aeed800` (`Add Git-backed application repositories`)  
+> **Current status, 2026-12-27:** the branch is published at `3215fd4`, PR #12
+> is open and mergeable, and its CI check/build job is green. Local typecheck,
+> 46 unit tests, production build, and Wrangler dry-run also pass. Production
+> deployment is the current focus; live OpenCode/Daytona verification is deferred.
+> Everything below is a point-in-time snapshot from 2026-12-26, retained as
+> history; its publication-failure log has since been resolved.
+
+Date: 2026-12-26
+Local branch: `feat/git-repositories`
+Implementation commit under review: `aeed800` (`Add Git-backed application repositories`)
 Remote `main`: `93f7d57065cde6ebca30905eae811529ddf6040d`
 
 ## Executive summary

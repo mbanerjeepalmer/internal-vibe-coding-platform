@@ -1,9 +1,10 @@
 # Git-backed Apps
 
-> **Rollout status, 2026-12-26:** implementation and local verification are
-> complete, but GitHub write transport failures have prevented branch
-> publication. See [the detailed implementation and rollout report](./git-repositories-rollout-report.md)
-> for current evidence, failure logs, and the remaining checklist.
+> **Rollout status, 2026-12-27:** the branch is published as PR #12 with green
+> CI. Typecheck, 46 unit tests, the production build, and Wrangler dry-run pass.
+> Production deployment is the current focus; live OpenCode/Daytona verification
+> is deferred. See [the implementation and rollout report](./git-repositories-rollout-report.md)
+> for current status, historical failure logs, and the remaining checklist.
 
 Implemented on `feat/git-repositories`; migration and tests have been run locally. No production deployment or live GitHub/Daytona vertical slice has been performed.
 
