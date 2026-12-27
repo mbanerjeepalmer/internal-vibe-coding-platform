@@ -21,6 +21,7 @@ function fixture(handler) {
     const call = { url, method: init.method ?? 'GET', headers, body: init.body };
     calls.push(call);
     assert.equal(headers.get('authorization'), `Bearer ${token}`);
+    assert.equal(headers.get('user-agent'), 'Vibe-Kitchen/1.0');
     assert.equal(url.hostname, 'api.github.com');
     assert.equal(url.href.includes(token), false);
     return handler(call);
@@ -180,4 +181,20 @@ test('repository creation is private by default and initialises a branch', async
   const repository = await client.createRepository({ name: 'language-lab' });
   assert.equal(repository.fullName, 'chef/language-lab');
   assert.equal(repository.permissions.push, true);
+});
+
+test('default fetch is bound to globalThis for the Workers runtime', async () => {
+  const originalFetch = globalThis.fetch;
+  let receiver;
+  globalThis.fetch = async function () {
+    receiver = this;
+    return jsonResponse({ login: 'chef', name: 'Chef', email: 'chef@example.com' });
+  };
+  try {
+    const client = new GitHubClient({ token });
+    await client.getAuthenticatedUser();
+    assert.equal(receiver, globalThis);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

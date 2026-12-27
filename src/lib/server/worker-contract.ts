@@ -20,6 +20,7 @@ export type WorkerContractResult = {
 };
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]{0,127}$/;
+const PLATFORM_CREDENTIAL_NAMES = new Set(['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID']);
 const WORKER_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const ENTRYPOINT = /\.(?:[cm]?js|[cm]?ts)$/;
 const MIGRATION_NAME = /^\d+_[A-Za-z0-9][A-Za-z0-9_-]*\.sql$/;
@@ -277,6 +278,9 @@ export function validateWorkerProject(input: WorkerProjectInput): WorkerContract
 			add('INVALID_FIELD', 'vars must be an object containing non-secret public values.', 'vars');
 		} else {
 			for (const [name, value] of Object.entries(config.vars)) {
+				if (PLATFORM_CREDENTIAL_NAMES.has(name)) {
+					add('RESERVED_VAR_NAME', `${name} is reserved for platform deployment credentials.`, `vars.${name}`);
+				}
 				if (!ENV_NAME.test(name)) add('INVALID_VAR_NAME', `Public variable ${name} must be an uppercase environment-variable name.`, `vars.${name}`);
 				if (!['string', 'number', 'boolean'].includes(typeof value) || (typeof value === 'number' && !Number.isFinite(value))) {
 					add('INVALID_VAR_VALUE', `Public variable ${name} must be a string, finite number, or boolean; use secret controls for credentials.`, `vars.${name}`);

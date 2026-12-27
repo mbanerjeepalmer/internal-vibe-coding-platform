@@ -1,12 +1,14 @@
 # Git-backed Apps
 
-> **Rollout status, 2026-12-27:** the branch is published as PR #12 with green
-> CI. Typecheck, 46 unit tests, the production build, and Wrangler dry-run pass.
-> Production deployment is the current focus; live OpenCode/Daytona verification
-> is deferred. See [the implementation and rollout report](./git-repositories-rollout-report.md)
-> for current status, historical failure logs, and the remaining checklist.
+> **Rollout status, 2026-12-27:** the Git foundation and public Worker contract
+> are deployed. Exact-commit deployment is implemented on
+> `feat/implement-worker-contract` and passed an isolated live vertical slice;
+> production rollout and the interactive GitHub OAuth flow are pending. See
+> [the Worker contract](./worker-contract.md) for the new deployment API and
+> [the rollout report](./git-repositories-rollout-report.md) for historical context.
 
-Implemented on `feat/git-repositories`; migration and tests have been run locally. No production deployment or live GitHub/Daytona vertical slice has been performed.
+Migration `0012_git_repositories.sql` is applied in production. Live GitHub
+OAuth/repository and OpenCode/Daytona vertical slices have not been performed.
 
 ## Model
 
@@ -20,7 +22,16 @@ An App can link one GitHub repository branch. Git is the canonical source and hi
 
 `apps.git_branch` remains its legacy unique synthetic per-Kitchen value. `app_repositories.branch` is authoritative for Git-backed Apps, so unrelated repositories can both use `main`.
 
-## Workflow
+## Exact-commit deployment
+
+`POST /api/kitchen/[projectId]/deploy/commit` accepts a full 40-character SHA and
+deploys that exact tree without cloning into an editor workspace or provisioning
+OpenCode/Daytona. It validates the [Worker contract](./worker-contract.md), uses
+a fixed-step container, reconciles runtime secrets, smoke-tests the Worker, and
+only then records `deployed_commit`. This is the preferred path for external
+agents. The workspace workflow below remains for browser-based editing.
+
+## Legacy editor workspace workflow
 
 1. A user explicitly connects GitHub through Better Auth's `linkSocial` flow. GitHub is not an implicit sign-in/account-linking provider.
 2. A Head Chef links `owner/repo@branch` or creates a new repository. New repositories are private by default and initialised with a README.

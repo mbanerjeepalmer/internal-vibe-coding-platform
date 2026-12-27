@@ -25,7 +25,9 @@ If `package.json` exists, commit `package-lock.json` too. This starter pins Wran
 
 - Use `env.DB` for persistent relational data and parameterized queries.
 - Use `env.SECRET_NAME` for credentials. Names are safe to discuss; values are not. Never print, commit, or log values.
-- Use `vars` only for non-secret public configuration.
+- `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are reserved for platform deployment and cannot be App runtime secrets.
+- Use `vars` only for non-secret public configuration. A public variable may not share a name with a runtime secret.
+- Exact deployment uses `POST /api/kitchen/{appId}/deploy/commit` with a full 40-character commit SHA and an authenticated App member; it does not require OpenCode or Daytona.
 - Never commit `.env*`, `.dev.vars*`, `.wrangler/`, `node_modules/`, or `.wrangler.vibe.jsonc`.
 - Verify with `npm ci`, `npm run check`, local D1 migrations, and real HTTP requests against `npm run dev`.
 - Do not run remote Wrangler commands. Vibe Kitchen owns deployment and production credentials.

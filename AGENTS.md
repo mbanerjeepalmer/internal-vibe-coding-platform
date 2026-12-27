@@ -30,6 +30,13 @@ OpenCode/Daytona workspace.
   `src/lib/server/app-source.ts`). Unlike D1, `wrangler deploy` does not
   create a missing R2 bucket for you — it must exist before the first deploy
   that references it: `npx wrangler r2 bucket create ivcp-app-source`.
+- Exact-commit build runner: `WORKER_BUILDER` → `WorkerBuildRunner` Durable
+  Object with a container. `npm run build` appends its export after SvelteKit
+  finishes; Wrangler must bundle it during deploy. Exact deployment is available
+  at `POST /api/kitchen/[projectId]/deploy/commit` and does not use OpenCode or
+  Daytona. Local Vite does not emulate this internal Durable Object; use unit
+  tests and a deployed vertical slice for runner verification. The control
+  plane also enables `global_fetch_strictly_public` for same-zone smoke checks.
 - Check which Worker secrets are currently configured in production with
   `npx wrangler secret list` — don't rely on a hardcoded list here, since it
   drifts out of sync with reality. (A hardcoded list in this file once missed
@@ -86,7 +93,9 @@ changes through a branch/PR when you want checks to run before they reach
    `wrangler d1 migrations apply --remote` by hand against `main`'s state
    unless CI is broken.
 5. Regenerate Worker bindings after `wrangler.jsonc` changes with
-   `npx wrangler types` and commit `worker-configuration.d.ts` if it changes.
+   `npm run types` and commit `worker-configuration.d.ts` if it changes. The
+   wrapper omits generated main-module imports and points the runner generic at
+   its source class so svelte-check does not analyze `.svelte-kit` output.
 6. After a push to `main` deploys, make a read-only request to the affected
    `https://vibe.kitchen` route to verify it.
 

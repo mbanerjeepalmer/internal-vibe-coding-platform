@@ -125,7 +125,7 @@ test('migration names, public vars, missing entrypoints, and malformed projects 
     main: 'missing.js',
     compatibility_date: '2026-08-30',
     assets: { directory: 'public', binding: 'ASSETS' },
-    vars: { lower_case: 'no', PUBLIC_OBJECT: { secret: 'not-allowed' } }
+    vars: { lower_case: 'no', PUBLIC_OBJECT: { secret: 'not-allowed' }, CLOUDFLARE_API_TOKEN: 'not-allowed' }
   });
   const result = validateWorkerProject({
     configSource,
@@ -135,7 +135,7 @@ test('migration names, public vars, missing entrypoints, and malformed projects 
     }
   });
   assert.equal(result.valid, false);
-  for (const code of ['ENTRYPOINT_NOT_FOUND', 'ASSET_DIRECTORY_NOT_FOUND', 'INVALID_MIGRATION_NAME', 'INVALID_VAR_NAME', 'INVALID_VAR_VALUE']) {
+  for (const code of ['ENTRYPOINT_NOT_FOUND', 'ASSET_DIRECTORY_NOT_FOUND', 'INVALID_MIGRATION_NAME', 'INVALID_VAR_NAME', 'INVALID_VAR_VALUE', 'RESERVED_VAR_NAME']) {
     assert.ok(codes(result).includes(code), `${code} missing from ${JSON.stringify(result.issues)}`);
   }
 

@@ -1,9 +1,10 @@
 # Vibe Kitchen Worker contract
 
-> **Status, 2026-12-27:** this is the target portability contract. The canonical
-> `starter/` template and pure validator are being introduced first. The existing
-> sandbox deployment path is not yet wired to this validator, and exact-commit
-> deployment without OpenCode/Daytona remains future work.
+> **Status, 2026-12-27:** the reference implementation includes contract
+> validation, an exact-SHA endpoint, and a fixed-step container runner. The
+> external-repository vertical slice passed in an isolated preview. Production
+> rollout and the interactive GitHub OAuth flow remain pending. The legacy
+> workspace deployment path remains unchanged for compatibility.
 
 Vibe Kitchen supports one deliberately small application type: a standard
 Cloudflare Worker that Wrangler can deploy directly from an exact Git commit.
@@ -63,6 +64,8 @@ export default {
 Only Worker responses and configured assets are served. With assets configured,
 dynamic code can call `env.ASSETS.fetch(request)`. This is the Workers runtime,
 not a Node.js server; local disk and process-global state are not persistent.
+Deployments must expose `GET /health` with a 2xx response; the smoke check uses
+that endpoint rather than assuming an asset root exists.
 
 ### Persistent storage
 
@@ -89,10 +92,14 @@ prompts, logs, browser state, or an external agent's shell. Public non-secret
 values belong in `vars`. Platform deploy credentials are separate from App
 runtime secrets and are never application bindings.
 
-The current implementation still injects `agent_visible` secrets and Kitchen
-deploy credentials into its legacy sandbox. Those are known gaps between the
-current implementation and this target contract, not behavior the contract
-endorses.
+The legacy workspace sandbox still injects `agent_visible` secrets and Kitchen
+deploy credentials. The exact-commit path does not: it resolves runtime secrets
+independently of `agent_visible`, keeps them out of build environment variables,
+and streams them only to Wrangler's post-deploy secret reconciliation command.
+`CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are reserved for platform
+operations and are never App runtime secrets; they are accepted only as Kitchen
+deploy-only credentials. Public `vars` that collide with a runtime secret name
+are rejected before storage or compute is provisioned.
 
 ### Tools
 
@@ -111,6 +118,36 @@ package scripts and dependency lifecycle scripts are not deployment authority.
 Vibe Kitchen provides deployment, secret-name metadata, storage management, and
 log/access controls through authenticated platform interfaces. External agents
 do not receive remote Wrangler credentials or arbitrary platform shell access.
+
+### Exact-commit deployment API
+
+```http
+POST /api/kitchen/{appId}/deploy/commit
+Content-Type: application/json
+
+{"commit":"<full 40-character Git commit SHA>"}
+```
+
+The caller needs a valid Better Auth session, App membership, a linked GitHub
+repository, and Kitchen deploy credentials. The server downloads that exact
+commit, validates it before creating storage or compute, and returns `revision`,
+`success`, `deployed`, `url`, `healthStatus`, and a redacted `log`. The smoke
+check requires a 2xx response from `/health` and retries for approximately one
+minute to allow Workers routing to propagate.
+
+`success: false` with `deployed: true` is a **partial deployment**: Wrangler
+accepted the Worker, but a later secret, cleanup, smoke-check, or metadata step
+failed. Clients must surface that state and must not assume rollback occurred.
+Contract violations return HTTP 422 with structured `issues`.
+
+The runner uses a fresh managed Node 24 container per App and serialized calls.
+It performs only fixed argv steps: pinned Wrangler 4.177.0 installation, archive
+extraction, platform config writing, `npm ci --ignore-scripts` when needed, D1
+migrations when SQL files exist, Wrangler deploy, and runtime-secret reconciliation. Each command has
+a five-minute ceiling. The container is destroyed afterward; source and
+credentials are not written to Durable Object storage. The control plane enables
+`global_fetch_strictly_public` so smoke requests use public Workers routing
+rather than a restricted same-zone origin fetch.
 
 ## Deployment unit
 
@@ -140,13 +177,15 @@ issues and performs no network or deployment operations.
 
 The implementation order is:
 
-1. **Contract foundation (this slice):** documentation, `starter/`, validator,
-   unit tests, and `npm run test:starter` in CI (validation, Wrangler dry-run,
-   and dependency audit). Existing deployment behavior is unchanged.
-2. **Enforcement:** wire validation into source import and deployment, align the
-   legacy Wrangler version with the starter, and provide clear agent-readable
-   errors and compatibility fixtures.
-3. **Exact-commit deployment:** remove the OpenCode/Daytona requirement from the
-   Git-backed deployment path and keep credentials platform-mediated.
-4. **Live vertical slice:** external commit → deploy → HTTP → D1 persistence →
-   secret rotation → redeploy of a new exact SHA.
+1. **Contract foundation:** complete — documentation, `starter/`, validator,
+   unit tests, and `npm run test:starter` in CI.
+2. **Enforcement:** implemented for the exact-commit endpoint, including
+   validation before storage/compute and public/secret collision checks. Legacy
+   workspace enforcement and Wrangler alignment remain cutover work.
+3. **Exact-commit deployment:** implemented with a fixed-step container runner,
+   runtime-secret reconciliation, smoke checks, and exact-SHA metadata.
+4. **Live vertical slice:** verified in an isolated preview with two exact
+   SHAs — HTTP and static assets, a locked dependency, D1 persistence across
+   deploys, runtime-secret rotation and deletion, exact-SHA metadata, and log
+   redaction. Interactive GitHub OAuth and production rollout remain separate
+   verification steps.

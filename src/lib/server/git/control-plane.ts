@@ -182,8 +182,12 @@ export async function markRepositorySynced(
 
 export async function markRepositoryDeployed(db: D1Database, appId: string, deployedCommit: string) {
 	const commit = validateCommit(deployedCommit);
-	await db
-		.prepare('UPDATE app_repositories SET deployed_commit = ?, updated_at = ? WHERE app_id = ? AND base_commit = ?')
-		.bind(commit, now(), appId, commit)
+	// Exact-commit deployment is independent of the editor workspace's base.
+	// The WHERE clause only protects against the repository being unlinked
+	// while a build is running; it must not require base_commit == deployed.
+	const result = await db
+		.prepare('UPDATE app_repositories SET deployed_commit = ?, updated_at = ? WHERE app_id = ?')
+		.bind(commit, now(), appId)
 		.run();
+	return result.meta.changes === 1;
 }
