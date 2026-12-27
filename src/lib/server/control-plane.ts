@@ -533,6 +533,7 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 	return db
 		.prepare(
 			`SELECT a.id, a.name, a.kitchen_id AS kitchenId, k.name AS kitchenName, a.git_branch AS gitBranch,
+			 a.current_revision AS currentRevision,
 			 a.sandbox_id AS sandboxId, a.opencode_session_id AS opencodeSessionId,
 			 a.source_saved_at AS sourceSavedAt,
 			 k.agent_guidance AS agentGuidance,
@@ -550,6 +551,7 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 			kitchenId: string;
 			kitchenName: string;
 			gitBranch: string;
+			currentRevision: string | null;
 			sandboxId: string | null;
 			opencodeSessionId: string | null;
 			sourceSavedAt: string | null;
@@ -562,7 +564,17 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 
 /** Best-effort bookkeeping only — the R2 object (see app-source.ts) is the source of truth for whether a snapshot exists. */
 export async function markSourceSaved(db: D1Database, appId: string) {
-	await db.prepare('UPDATE apps SET source_saved_at = ? WHERE id = ?').bind(now(), appId).run();
+	const timestamp = now();
+	// For Git-backed Apps, tag the R2 checkpoint with the exact base commit.
+	// A checkpoint from another base is never restored over newer Git source.
+	await db
+		.prepare(
+			`UPDATE apps SET source_saved_at = ?,
+			 current_revision = COALESCE((SELECT base_commit FROM app_repositories WHERE app_id = ?), current_revision)
+			 WHERE id = ?`
+		)
+		.bind(timestamp, appId, appId)
+		.run();
 }
 
 export async function renameApp(db: D1Database, actor: UserIdentity, appId: string, name: string) {

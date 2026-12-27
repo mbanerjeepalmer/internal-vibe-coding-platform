@@ -22,7 +22,10 @@ export default defineConfig({
 		}
 	],
 	webServer: {
-		command: 'npm run preview',
+		// The production preview intentionally rejects the local sandbox
+		// provider. Browser tests use Vite's development runtime and the same
+		// local-only environment file as the dev-session fixture.
+		command: 'SANDBOX_PROVIDER=local node --env-file=.dev.vars node_modules/vite/bin/vite.js dev --port 4173',
 		url: 'http://localhost:4173',
 		reuseExistingServer: !process.env.CI
 	}

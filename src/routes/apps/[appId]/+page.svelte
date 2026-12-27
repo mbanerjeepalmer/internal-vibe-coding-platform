@@ -4,6 +4,7 @@
 	import ToolCall from '$lib/components/ToolCall.svelte';
 	import Composer from '$lib/components/Composer.svelte';
 	import FilesPanel from '$lib/components/FilesPanel.svelte';
+	import GitPanel from '$lib/components/GitPanel.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
 	import { renderMarkdown } from '$lib/markdown';
@@ -31,6 +32,7 @@
 		kitchen: Array<{ name: string; agentVisible: boolean }>;
 		appSecrets: Array<{ name: string; agentVisible: boolean; overridesKitchenSecret?: boolean }>;
 	} | null>(null);
+	let gitOpen = $state(false);
 	let secretsBusy = $state(false);
 	let secretsError = $state<string | null>(null);
 	let secretName = $state('');
@@ -441,6 +443,16 @@
 			<div class="mt-2 space-y-2 pt-2">
 				<button
 					type="button"
+					data-testid="git-panel-toggle"
+					onclick={() => (gitOpen = !gitOpen)}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+				>
+					🌿 Git repository
+					<span class="mt-0.5 block font-normal text-slate-500">Clone, pull, and push with GitHub</span>
+				</button>
+				{#if gitOpen}<GitPanel appId={data.app.id} role={data.app.role} />{/if}
+				<button
+					type="button"
 					onclick={loadSecrets}
 					disabled={secretsBusy}
 					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
@@ -626,6 +638,9 @@
 									{session.deployResult.url}
 								</a>
 							</p>
+							{#if session.deployResult.revision}
+								<p class="mt-1">Revision <code>{session.deployResult.revision.slice(0, 12)}</code></p>
+							{/if}
 						{:else if session.deployResult.success}
 							<p>Deployed, but couldn't find the worker URL in the log.</p>
 						{:else}

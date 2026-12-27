@@ -7,8 +7,11 @@ import { supportsAttachment } from '$lib/attachments';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 export const POST: RequestHandler = async (event) => {
-	const { db, app } = await requireActiveAppSession(event);
-	const options = await resolveSandboxStartOptions(db, app, event.platform);
+	const { db, user, app } = await requireActiveAppSession(event);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
 	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	const { text, files, model } = (await event.request.json()) as {
 		text: string;

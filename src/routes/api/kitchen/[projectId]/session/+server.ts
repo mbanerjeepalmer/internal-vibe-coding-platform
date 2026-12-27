@@ -14,7 +14,10 @@ export const POST: RequestHandler = async (event) => {
 	if (app.opencodeSessionId) return json({ sessionId: app.opencodeSessionId });
 
 	const secrets = await effectiveAppSecrets(db, app.id, event.platform?.env.SECRET_ENCRYPTION_KEY);
-	const options = await resolveSandboxStartOptions(db, app, event.platform, secrets);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, secrets, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
 	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	const session = await createSession(sandbox);
 

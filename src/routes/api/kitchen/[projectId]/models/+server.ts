@@ -11,8 +11,11 @@ import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 // Kitchen skills and restoreSnapshot as /session and /prompt, or a
 // previously saved snapshot would silently never get restored.
 export const GET: RequestHandler = async (event) => {
-	const { db, app } = await requireAppAccess(event);
-	const options = await resolveSandboxStartOptions(db, app, event.platform);
+	const { db, user, app } = await requireAppAccess(event);
+	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
+		userId: user.id,
+		requestOrigin: event.url.origin
+	});
 	const sandbox = await getSandboxProvider(event.platform).getOrCreateSandbox(app.id, options);
 	const models = await listModels(sandbox);
 	const defaultModel = resolveDefaultModel(models, app);

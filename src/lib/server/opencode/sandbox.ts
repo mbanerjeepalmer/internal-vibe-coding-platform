@@ -13,6 +13,10 @@ import type { Sandbox as DaytonaSandboxHandle } from '@daytona/sdk';
 import { assertSandboxProviderConfig, resolveSandboxProviderKind } from './sandbox-provider-config';
 import type { SandboxProviderKind } from './sandbox-provider-config';
 import { CloudflareWorkspaceProvider, type CloudflareWorkspaceNamespace } from './cloudflare-provider';
+import { parseGzipTarArchive } from '../git/archive.ts';
+import { GitSourceError } from '../git/model.ts';
+import { buildDeploymentConfig } from '../deployment-config.ts';
+import { replaceLocalSourceFromArchive } from './local-source.ts';
 
 export interface Sandbox {
 	projectId: string;
@@ -65,6 +69,8 @@ export interface KitchenSkill {
 }
 
 export interface SandboxStartOptions {
+	/** Git-linked Apps keep platform guidance outside the repository workspace. */
+	sourceMode?: 'snapshot' | 'git';
 	/** Head-Chef-authored guidance for every App in the Kitchen, materialised as a project-local skill. */
 	kitchenGuidance?: string;
 	/** Kitchen-selected skills from the built-in catalog, materialised alongside kitchenGuidance. */
@@ -96,10 +102,8 @@ export interface SandboxProvider {
 	/** Runs `wrangler deploy` against whatever the agent has written in the project's working directory. */
 	deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>): Promise<DeployResult>;
 	/**
-	 * Runs `wrangler delete` in the project's working directory, tearing down
-	 * only the worker named in that directory's own `wrangler.jsonc` — since
-	 * the name comes from a file the caller never gets to specify, this can
-	 * never be pointed at an arbitrary worker outside the project.
+	 * Runs `wrangler delete` with a server-generated config containing the
+	 * platform-assigned Worker name. Repository config cannot select a target.
 	 */
 	undeployProject(projectId: string, creds: CloudflareCredentials, storage?: AppStorage): Promise<DeployResult>;
 	/**
@@ -134,6 +138,12 @@ export interface SandboxProvider {
 	 * already exist.
 	 */
 	exportSource(projectId: string): Promise<Uint8Array>;
+	/**
+	 * Replace an editable workspace with a validated PAX/gzip archive while
+	 * preserving the working directory inode used by long-running processes.
+	 * Optional until every sandbox bridge implements the operation.
+	 */
+	replaceSourceFromArchive?(projectId: string, archive: Uint8Array, options?: SandboxStartOptions): Promise<void>;
 }
 
 /**
@@ -173,7 +183,8 @@ const SOURCE_EXPORT_EXCLUDES = [
 	'.env',
 	'.env.*',
 	'.dev.vars',
-	'.dev.vars.*'
+	'.dev.vars.*',
+	'.wrangler.vibe.jsonc'
 ];
 
 function tarExcludeFlags() {
@@ -385,14 +396,15 @@ means:
     entirely and let assets serve directly.
   - **Inline in the Worker**: build the response (HTML string, JSON, etc.)
     directly inside \`index.js\`'s \`fetch\` handler.
-- **Keep \`wrangler.jsonc\`'s \`name\` field as \`${workerName}\`.** The platform's
-  deploy/undeploy/preview-link actions all key off this file's own \`name\`
-  rather than a value they pass in — renaming it points those actions at the
-  wrong (or no) worker.
-- **Keep the default \`workers.dev\` subdomain enabled** (don't set
-  \`"workers_dev": false\` or replace it with only a custom route) — the
-  platform reads the live app URL by scanning \`wrangler deploy\`'s own output
-  for a \`*.workers.dev\` link.
+- **The platform owns the deployment target.** Deploy generates a temporary
+  \`.wrangler.vibe.jsonc\` with the correct Worker name, \`workers.dev\`
+  routing, and this App's D1 binding. Keep your source file's \`main\`,
+  \`assets\`, compatibility, and build settings. Custom routes, triggers, and
+  account-level bindings are removed from the generated config. The temporary
+  file is excluded from snapshots and Git pushes.
+- **The live URL comes from \`workers.dev\`.** The generated config enables the
+  default subdomain, and the platform reads the \`*.workers.dev\` link from
+  \`wrangler deploy\`'s output.
 - **Install dependencies before the user clicks Deploy.** \`wrangler deploy\`
   bundles from what is already on disk; it does not run \`npm install\` for
   you. If you add a package to \`package.json\`, run \`npm install\` yourself in
@@ -405,10 +417,10 @@ means:
   Use prepared statements (for example \`env.DB.prepare('SELECT ...').bind(...).run()\`).
   Put durable schema changes in ordered \`migrations/0001_description.sql\` files.
   The platform applies those migrations to this App's database before every
-  Deploy. Keep the \`DB\` binding and the \`__VIBE_APP_D1_DATABASE_ID__\`
-  placeholder in \`wrangler.jsonc\`; the platform substitutes the real ID only
-  for its authorised deploy command. Do not create another database, put a
-  database ID in source, or try to use the platform's own \`DB\`.
+  Deploy. Keep a \`DB\` binding for local development if your app needs one;
+  the generated deploy config replaces it with this App's isolated database.
+  Do not create another database, put a database ID in source, or try to use
+  the platform control-plane's \`DB\`.
 - The project-local \`vibe-app-storage\` skill is automatically available for
   database, storage, D1, SQL, schema, migration, persistence, backup, restore,
   relink, and deletion requests. Load it before changing persistent data.
@@ -473,22 +485,72 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 	private sandboxes = new Map<string, Promise<Sandbox>>();
 	private children = new Map<string, import('node:child_process').ChildProcess>();
 	private cwds = new Map<string, string>();
+	private configHomes = new Map<string, string>();
+	private sourceModes = new Map<string, 'snapshot' | 'git'>();
 
 	async getOrCreateSandbox(projectId: string, options: SandboxStartOptions = {}): Promise<Sandbox> {
 		let existing = this.sandboxes.get(projectId);
 		if (!existing) {
-			existing = this.spawn(projectId, options.environment, options.restoreSnapshot);
+			existing = this.spawn(projectId, options);
 			this.sandboxes.set(projectId, existing);
 			existing.catch(() => this.sandboxes.delete(projectId));
 		}
 		const sandbox = await existing;
+		const activeMode = this.sourceModes.get(projectId);
+		if (options.sourceMode && activeMode && options.sourceMode !== activeMode) {
+			throw new GitSourceError('Restart the sandbox before switching between snapshot and Git workspace modes.', 'RESTART_REQUIRED', 409);
+		}
 		if (options.kitchenGuidance !== undefined) {
-			await this.syncKitchenGuidance(projectId, options.kitchenGuidance, options.kitchenSkills ?? []);
+			await this.syncKitchenGuidance(projectId, options);
 		}
 		return sandbox;
 	}
 
-	private async syncKitchenGuidance(projectId: string, kitchenGuidance: string, kitchenSkills: KitchenSkill[] = []) {
+	private async syncGitGuidance(projectId: string, options: SandboxStartOptions) {
+		const configHome = this.configHomes.get(projectId);
+		if (!configHome) return;
+		const fs = await import('node:fs/promises');
+		const path = await import('node:path');
+		const root = path.join(configHome, 'opencode');
+		const files = starterFiles(projectId);
+		const guidance = options.kitchenGuidance?.trim() || 'No general guidance has been set.';
+		await fs.mkdir(root, { recursive: true });
+		await fs.writeFile(
+			path.join(root, 'AGENTS.md'),
+			`${files['AGENTS.md']}\n\n# Kitchen guidance\n\n${guidance}\n`
+		);
+		await fs.writeFile(path.join(root, 'opencode.json'), opencodeConfig());
+		const skillsRoot = path.join(root, 'skills');
+		await fs.mkdir(skillsRoot, { recursive: true });
+		const entries = await fs.readdir(skillsRoot, { withFileTypes: true }).catch(() => []);
+		await Promise.all(
+			entries
+				.filter((entry) => entry.isDirectory() && entry.name.startsWith('kitchen-'))
+				.map((entry) => fs.rm(path.join(skillsRoot, entry.name), { recursive: true, force: true }))
+		);
+		const skills: Array<[string, string]> = [
+			['general-guidance', generalGuidanceSkill(options.kitchenGuidance)],
+			['vibe-app-storage', files['.opencode/skills/vibe-app-storage/SKILL.md']],
+			['vibe-app-secrets', files['.opencode/skills/vibe-app-secrets/SKILL.md']],
+			...(options.kitchenSkills ?? []).map((skill) => [kitchenSkillDirName(skill.id), skill.content] as [string, string])
+		];
+		for (const [name, content] of skills) {
+			const directory = path.join(skillsRoot, name);
+			await fs.mkdir(directory, { recursive: true });
+			await fs.writeFile(path.join(directory, 'SKILL.md'), content);
+		}
+		const tools = path.join(root, 'tools');
+		await fs.mkdir(tools, { recursive: true });
+		await fs.writeFile(path.join(tools, 'request_secret.ts'), files['.opencode/tools/request_secret.ts']);
+	}
+
+	private async syncKitchenGuidance(projectId: string, options: SandboxStartOptions) {
+		if (this.sourceModes.get(projectId) === 'git') {
+			await this.syncGitGuidance(projectId, options);
+			return;
+		}
+		const kitchenGuidance = options.kitchenGuidance ?? '';
+		const kitchenSkills = options.kitchenSkills ?? [];
 		const cwd = this.cwds.get(projectId);
 		if (!cwd) return;
 		const fs = await import('node:fs/promises');
@@ -549,6 +611,13 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		}
 	}
 
+	async replaceSourceFromArchive(projectId: string, archive: Uint8Array, options: SandboxStartOptions = {}) {
+		await this.getOrCreateSandbox(projectId, options);
+		const cwd = this.cwds.get(projectId);
+		if (!cwd) throw new Error(`no local sandbox provisioned for project ${projectId}`);
+		await replaceLocalSourceFromArchive(cwd, archive);
+	}
+
 	async getPreviewUrl(_projectId: string, port: number): Promise<PreviewTarget> {
 		// The local sandbox is just a subprocess on this machine, so any dev
 		// server the agent starts is already reachable directly — no tunnel needed.
@@ -564,6 +633,13 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		this.children.delete(projectId);
 		this.sandboxes.delete(projectId);
 		this.cwds.delete(projectId);
+		this.sourceModes.delete(projectId);
+		const configHome = this.configHomes.get(projectId);
+		this.configHomes.delete(projectId);
+		if (configHome) {
+			const fs = await import('node:fs/promises');
+			await fs.rm(configHome, { recursive: true, force: true });
+		}
 	}
 
 	async executeShellCommand(projectId: string, command: string): Promise<{ exitCode: number; output: string }> {
@@ -641,17 +717,11 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 
 		try {
 			const sourceConfig = await fs.readFile(`${cwd}/wrangler.jsonc`, 'utf8');
-			const parsed = JSON.parse(sourceConfig) as { name?: unknown };
-			if (parsed.name !== expectedName) {
-				return {
-					success: false,
-					log: `Refusing to deploy: wrangler.jsonc name must be "${expectedName}" for this app (found ${JSON.stringify(parsed.name)}). The platform uses this name to scope deploy/undeploy actions.`
-				};
-			}
-			const config = storage ? '.wrangler.vibe.jsonc' : 'wrangler.jsonc';
-			if (storage) {
-				await fs.writeFile(`${cwd}/${config}`, sourceConfig.replaceAll('__VIBE_APP_D1_DATABASE_ID__', storage.databaseId));
-			}
+			const config = '.wrangler.vibe.jsonc';
+			await fs.writeFile(
+				`${cwd}/${config}`,
+				buildDeploymentConfig(sourceConfig, expectedName, storage)
+			);
 			if (storage) {
 				try {
 					const migrationArgs = ['--yes', `wrangler@${WRANGLER_VERSION}`, 'd1', 'migrations', 'apply', 'DB', '--remote', '--config', config];
@@ -687,11 +757,7 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		}
 	}
 
-	private async spawn(
-		projectId: string,
-		environment?: Record<string, string>,
-		restoreSnapshot?: () => Promise<Uint8Array | null>
-	): Promise<Sandbox> {
+	private async spawn(projectId: string, options: SandboxStartOptions): Promise<Sandbox> {
 		const { spawn } = await import('node:child_process');
 		const fs = await import('node:fs/promises');
 		const os = await import('node:os');
@@ -700,34 +766,48 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		const cwd = path.join(os.tmpdir(), 'vibe-kitchen-sandboxes', projectId);
 		await fs.mkdir(cwd, { recursive: true });
 		this.cwds.set(projectId, cwd);
+		const sourceMode = options.sourceMode ?? 'snapshot';
+		this.sourceModes.set(projectId, sourceMode);
+		const configHome = path.join(os.tmpdir(), 'vibe-kitchen-sandboxes', `${projectId}-config`);
+		if (sourceMode === 'git') this.configHomes.set(projectId, configHome);
 
-		if (restoreSnapshot) {
-			const snapshot = await restoreSnapshot().catch(() => null);
+		if (options.restoreSnapshot) {
+			// A failed restore must never turn into an empty workspace that could
+			// subsequently be pushed over the repository's real source.
+			const snapshot = await options.restoreSnapshot();
 			if (snapshot) await this.restoreSourceInto(cwd, snapshot);
 		}
 
-		for (const [name, contents] of Object.entries(starterFiles(projectId))) {
-			const filePath = path.join(cwd, name);
-			await fs.mkdir(path.dirname(filePath), { recursive: true });
-			await fs.access(filePath).catch(() => fs.writeFile(filePath, contents));
-		}
-		const agentsPath = path.join(cwd, 'AGENTS.md');
-		const agents = await fs.readFile(agentsPath, 'utf8');
-		if (!agents.includes('vibe-app-storage')) {
-			await fs.appendFile(agentsPath, '\n\nFor database, storage, D1, SQL, schema, migration, persistence, backup, restore, relink, or deletion work, load the `vibe-app-storage` skill.\n');
-		}
-		const guidancePath = path.join(cwd, '.opencode', 'skills', 'general-guidance', 'SKILL.md');
-		await fs.mkdir(path.dirname(guidancePath), { recursive: true });
-		await fs.writeFile(guidancePath, generalGuidanceSkill());
-		if (!agents.includes('general-guidance')) {
-			await fs.appendFile(agentsPath, '\n\nAlways load the `general-guidance` skill before responding. It contains general guidance for how to work.\n');
+		if (sourceMode === 'git') {
+			await this.syncGitGuidance(projectId, options);
+		} else {
+			for (const [name, contents] of Object.entries(starterFiles(projectId))) {
+				const filePath = path.join(cwd, name);
+				await fs.mkdir(path.dirname(filePath), { recursive: true });
+				await fs.access(filePath).catch(() => fs.writeFile(filePath, contents));
+			}
+			const agentsPath = path.join(cwd, 'AGENTS.md');
+			const agents = await fs.readFile(agentsPath, 'utf8');
+			if (!agents.includes('vibe-app-storage')) {
+				await fs.appendFile(agentsPath, '\n\nFor database, storage, D1, SQL, schema, migration, persistence, backup, restore, relink, or deletion work, load the `vibe-app-storage` skill.\n');
+			}
+			const guidancePath = path.join(cwd, '.opencode', 'skills', 'general-guidance', 'SKILL.md');
+			await fs.mkdir(path.dirname(guidancePath), { recursive: true });
+			await fs.writeFile(guidancePath, generalGuidanceSkill());
+			if (!agents.includes('general-guidance')) {
+				await fs.appendFile(agentsPath, '\n\nAlways load the `general-guidance` skill before responding. It contains general guidance for how to work.\n');
+			}
 		}
 
 		const baseUrl = await new Promise<string>((resolve, reject) => {
 			const child = spawn('opencode', ['serve', '--port', '0', '--hostname', '127.0.0.1'], {
 				cwd,
 				stdio: ['ignore', 'pipe', 'pipe'],
-				env: { ...process.env, ...environment }
+				env: {
+					...process.env,
+					...options.environment,
+					...(sourceMode === 'git' ? { XDG_CONFIG_HOME: configHome } : {})
+				}
 			});
 			this.children.set(projectId, child);
 
@@ -806,6 +886,7 @@ class DaytonaSandboxProvider implements SandboxProvider {
 	// The raw Daytona SDK sandbox object per project, kept alongside `sandboxes`
 	// so `getPreviewUrl`/`destroySandbox` don't need to re-look-it-up by label.
 	private raw = new Map<string, DaytonaSandboxHandle>();
+	private sourceModes = new Map<string, 'snapshot' | 'git'>();
 	private daytonaPromise: ReturnType<typeof this.makeClient> | undefined;
 
 	constructor(
@@ -832,10 +913,20 @@ class DaytonaSandboxProvider implements SandboxProvider {
 			existing.catch(() => this.sandboxes.delete(projectId));
 		}
 		const sandbox = await existing;
+		const activeMode = this.sourceModes.get(projectId);
+		if (options.sourceMode && activeMode && options.sourceMode !== activeMode) {
+			throw new GitSourceError('Restart the sandbox before switching between snapshot and Git workspace modes.', 'RESTART_REQUIRED', 409);
+		}
 		if (options.kitchenGuidance !== undefined) {
 			const daytonaSandbox = this.raw.get(projectId);
 			if (daytonaSandbox) {
-				await this.ensureProjectScaffold(daytonaSandbox, projectId, options.kitchenGuidance, options.kitchenSkills);
+				await this.ensureProjectScaffold(
+					daytonaSandbox,
+					projectId,
+					options.kitchenGuidance,
+					options.kitchenSkills,
+					options.sourceMode
+				);
 			}
 		}
 		return sandbox;
@@ -862,6 +953,35 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		if (result.exitCode !== 0) throw new Error(`restoring the saved project snapshot failed:\n${result.result}`);
 	}
 
+	async replaceSourceFromArchive(projectId: string, archive: Uint8Array, options: SandboxStartOptions = {}) {
+		await parseGzipTarArchive(archive);
+		await this.getOrCreateSandbox(projectId, options);
+		const daytonaSandbox = this.raw.get(projectId);
+		if (!daytonaSandbox) throw new Error(`no Daytona sandbox provisioned for project ${projectId}`);
+		const id = crypto.randomUUID();
+		const archivePath = `/tmp/vibe-replace-${id}.tar.gz`;
+		const staging = `/tmp/vibe-staging-${id}`;
+		const backup = `/tmp/vibe-backup-${id}`;
+		await daytonaSandbox.fs.uploadFile(Buffer.from(archive), archivePath);
+		const command = `
+rm -rf ${staging} ${backup} && mkdir -p ${staging} ${backup} ${PROJECT_DIR} &&
+tar -xzf ${archivePath} -C ${staging} &&
+if ! find ${PROJECT_DIR} -mindepth 1 -maxdepth 1 -exec mv -t ${backup} {} +; then
+  find ${backup} -mindepth 1 -maxdepth 1 -exec mv -t ${PROJECT_DIR} {} +;
+  exit 1;
+fi &&
+if ! find ${staging} -mindepth 1 -maxdepth 1 -exec mv -t ${PROJECT_DIR} {} +; then
+  find ${PROJECT_DIR} -mindepth 1 -maxdepth 1 -exec rm -rf {} +;
+  find ${backup} -mindepth 1 -maxdepth 1 -exec mv -t ${PROJECT_DIR} {} +;
+  exit 1;
+fi &&
+rm -rf ${staging} ${backup} ${archivePath}`;
+		const result = await daytonaSandbox.process.executeCommand(command, undefined, undefined, 120);
+		if (result.exitCode !== 0) {
+			throw new Error(`replacing the workspace failed; rollback was attempted and any preserved backup is under ${backup}:\n${result.result}`);
+		}
+	}
+
 	async getPreviewUrl(projectId: string, port: number): Promise<PreviewTarget> {
 		await this.getOrCreateSandbox(projectId);
 		const daytonaSandbox = this.raw.get(projectId);
@@ -878,6 +998,7 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		}
 		this.sandboxes.delete(projectId);
 		this.raw.delete(projectId);
+		this.sourceModes.delete(projectId);
 	}
 
 	async executeShellCommand(projectId: string, command: string): Promise<{ exitCode: number; output: string }> {
@@ -997,11 +1118,18 @@ class DaytonaSandboxProvider implements SandboxProvider {
 
 		await this.ensureOpencodeInstalled(daytonaSandbox);
 		await this.ensureModelConfig(daytonaSandbox);
+		this.sourceModes.set(projectId, options.sourceMode ?? 'snapshot');
 		if (isFresh && options.restoreSnapshot) {
-			const snapshot = await options.restoreSnapshot().catch(() => null);
+			const snapshot = await options.restoreSnapshot();
 			if (snapshot) await this.restoreSourceInto(daytonaSandbox, snapshot);
 		}
-		await this.ensureProjectScaffold(daytonaSandbox, projectId, options.kitchenGuidance, options.kitchenSkills);
+		await this.ensureProjectScaffold(
+			daytonaSandbox,
+			projectId,
+			options.kitchenGuidance,
+			options.kitchenSkills,
+			options.sourceMode
+		);
 
 		const preview = await daytonaSandbox.getPreviewLink(OPENCODE_PORT);
 		const headers = { 'x-daytona-preview-token': preview.token };
@@ -1033,23 +1161,20 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		if (!daytonaSandbox) throw new Error(`no Daytona sandbox provisioned for project ${projectId}`);
 
 		const expectedName = workerNameForApp(projectId);
-		const nameCheck = await daytonaSandbox.process.executeCommand(
-			`cd ${PROJECT_DIR} && node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('wrangler.jsonc','utf8'));process.stdout.write(String(c.name??''))"`
-		);
-		if ((nameCheck.result ?? '').trim() !== expectedName) {
-			return {
-				success: false,
-				log: `Refusing to deploy: wrangler.jsonc name must be "${expectedName}" for this app (found ${JSON.stringify((nameCheck.result ?? '').trim())}). The platform uses this name to scope deploy/undeploy actions.`
-			};
+		const config = '.wrangler.vibe.jsonc';
+		try {
+			const source = await daytonaSandbox.fs.downloadFile(this.projectRelativePath('wrangler.jsonc'));
+			const deploymentConfig = buildDeploymentConfig(new TextDecoder().decode(source), expectedName, storage);
+			await daytonaSandbox.fs.uploadFile(
+				Buffer.from(deploymentConfig),
+				this.projectRelativePath(config)
+			);
+		} catch (error) {
+			return { success: false, log: error instanceof Error ? error.message : String(error) };
 		}
-
-		const config = storage ? '.wrangler.vibe.jsonc' : 'wrangler.jsonc';
-		const prepare = storage
-			? `sed 's/__VIBE_APP_D1_DATABASE_ID__/${storage.databaseId}/g' wrangler.jsonc > ${config} && `
-			: '';
 		if (storage) {
 			const migrate = await daytonaSandbox.process.executeCommand(
-				`cd ${PROJECT_DIR} && ${prepare}npx --yes wrangler@${WRANGLER_VERSION} d1 migrations apply DB --remote --config ${config}`,
+				`cd ${PROJECT_DIR} && npx --yes wrangler@${WRANGLER_VERSION} d1 migrations apply DB --remote --config ${config}`,
 				undefined,
 				{ ...creds },
 				120
@@ -1059,7 +1184,7 @@ class DaytonaSandboxProvider implements SandboxProvider {
 			}
 		}
 		const result = await daytonaSandbox.process.executeCommand(
-			`cd ${PROJECT_DIR} && ${prepare}npx --yes wrangler@${WRANGLER_VERSION} ${args} --config ${config}`,
+			`cd ${PROJECT_DIR} && npx --yes wrangler@${WRANGLER_VERSION} ${args} --config ${config}`,
 			undefined,
 			{ ...creds, ...environment },
 			120
@@ -1075,12 +1200,47 @@ class DaytonaSandboxProvider implements SandboxProvider {
 		};
 	}
 
+	private async ensureGitGuidance(
+		daytonaSandbox: { process: DaytonaProcess },
+		projectId: string,
+		kitchenGuidance = '',
+		kitchenSkills: KitchenSkill[] = []
+	) {
+		const files = starterFiles(projectId);
+		const root = '~/.config/opencode';
+		const quote = (value: string) => value.replace(/'/g, `'\\''`);
+		const guidance = kitchenGuidance.trim() || 'No general guidance has been set.';
+		const skills: Array<[string, string]> = [
+			['general-guidance', generalGuidanceSkill(kitchenGuidance)],
+			['vibe-app-storage', files['.opencode/skills/vibe-app-storage/SKILL.md']],
+			['vibe-app-secrets', files['.opencode/skills/vibe-app-secrets/SKILL.md']],
+			...kitchenSkills.map((skill) => [kitchenSkillDirName(skill.id), skill.content] as [string, string])
+		];
+		const skillDirs = skills.map(([name]) => `${root}/skills/${name}`).join(' ');
+		const commands = [
+			`mkdir -p ${root}/skills ${root}/tools ${skillDirs}`,
+			`printf '%s' '${quote(`${files['AGENTS.md']}\n\n# Kitchen guidance\n\n${guidance}\n`)}' > ${root}/AGENTS.md`,
+			`find ${root}/skills -maxdepth 1 -type d -name 'kitchen-*' -exec rm -rf {} +`,
+			...skills.map(([name, content]) => `printf '%s' '${quote(content)}' > ${root}/skills/${name}/SKILL.md`),
+			`printf '%s' '${quote(files['.opencode/tools/request_secret.ts'])}' > ${root}/tools/request_secret.ts`
+		];
+		const result = await daytonaSandbox.process.executeCommand(commands.join(' && '));
+		if (result.exitCode !== 0) {
+			throw new Error(`writing external Git workspace guidance failed:\n${result.result}`);
+		}
+	}
+
 	private async ensureProjectScaffold(
 		daytonaSandbox: { process: DaytonaProcess },
 		projectId: string,
 		kitchenGuidance?: string,
-		kitchenSkills: KitchenSkill[] = []
+		kitchenSkills: KitchenSkill[] = [],
+		sourceMode: 'snapshot' | 'git' = 'snapshot'
 	) {
+		if (sourceMode === 'git') {
+			await this.ensureGitGuidance(daytonaSandbox, projectId, kitchenGuidance, kitchenSkills);
+			return;
+		}
 		const check = await daytonaSandbox.process.executeCommand(
 			`test -f ${PROJECT_DIR}/wrangler.jsonc && echo present`
 		);

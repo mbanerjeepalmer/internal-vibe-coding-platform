@@ -1,42 +1,33 @@
-# sv
+# Vibe Kitchen
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+An authenticated SvelteKit control plane for building and deploying Cloudflare Workers applications. Kitchens contain Apps; each App can use an OpenCode sandbox, preview, persistent D1 storage, R2 recovery checkpoints, and a GitHub repository with an optional editing interface.
 
-## Creating a project
-
-If you're seeing this, you've probably already done this step. Congrats!
+## Development
 
 ```sh
-# create a new project
-npx sv create my-app
-```
-
-To recreate this project with the same configuration:
-
-```sh
-# recreate this project
-npx sv@0.17.0 create --template minimal --types ts --install npm app-tmp
-```
-
-## Developing
-
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
-
-```sh
+npm ci
+npx wrangler d1 migrations apply ivcp-control-plane --local
 npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
 ```
 
-## Building
+Secrets belong in `.dev.vars` locally and in Worker secrets in production. Do not commit them or print their values. See `AGENTS.md` for production bindings, deployment guardrails, and CI/CD behavior.
 
-To create a production version of your app:
+## Verification
 
 ```sh
+npm run check
+npm run test:unit
+npm test
 npm run build
 ```
 
-You can preview the production build with `npm run preview`.
+`npm test` starts the Vite development runtime with `SANDBOX_PROVIDER=local`, installs no cloud resources, and uses a fixture identity in the local D1 database. Install its browser once with `npx playwright install chromium`.
 
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.
+## Source and deployment
+
+- `docs/git-repositories.md`: GitHub OAuth setup, clone/pull/push semantics, commit-tagged recovery, deployment authority, limits, and rollout checklist.
+- `docs/secrets-and-access.md`: authentication, roles, secret boundaries, and remaining hardening.
+- `docs/next-phase-status.md`: current increment and earlier platform baseline.
+- `AGENTS.md`: build/deploy runbook and project-specific agent instructions.
+
+Pushes to `main` run checks and deploy production through `.github/workflows/ci.yml`. Use a branch/PR for changes; do not deploy an unverified build.

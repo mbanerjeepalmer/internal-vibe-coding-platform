@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { CloudflareWorkspaceProvider } from '../../src/lib/server/opencode/cloudflare-provider.ts';
+import { serializeGzipTarArchive } from '../../src/lib/server/git/archive.ts';
 
 const id = '13d9fc52-4049-437e-87f2-82c125c950ad';
 function fixture() {
@@ -18,7 +19,7 @@ function fixture() {
     writeFile: async (path, bytes) => { calls.push(['write', path, bytes]); },
     exportSource: async () => new Uint8Array([1])
   };
-  return { calls, provider: new CloudflareWorkspaceProvider({ getByName: () => bridge }) };
+  return { calls, bridge, provider: new CloudflareWorkspaceProvider({ getByName: () => bridge }) };
 }
 
 test('restores fresh project before startup and routes OpenCode through its binding', async () => {
@@ -46,6 +47,21 @@ test('rejects escaping file paths before provisioning', async () => {
     await assert.rejects(provider.writeFile(id, path, new Uint8Array()), /Invalid path/);
   }
   assert.deepEqual(calls, []);
+});
+
+test('validates and delegates workspace replacement without provisioning on failure', async () => {
+  const { provider, calls, bridge } = fixture();
+  const archive = await serializeGzipTarArchive([{ path: 'index.js', mode: '100644', data: new Uint8Array([1]) }]);
+  await assert.rejects(provider.replaceSourceFromArchive(id, archive), /does not support/);
+  assert.deepEqual(calls, []);
+  await assert.rejects(provider.replaceSourceFromArchive(id, new Uint8Array([1, 2, 3])), /does not support/);
+  assert.deepEqual(calls, []);
+
+  bridge.replaceSourceFromArchive = async (bytes) => { calls.push(['replace', bytes]); };
+  await provider.replaceSourceFromArchive(id, archive, { sourceMode: 'git' });
+  assert.equal(calls.at(-1)[0], 'replace');
+  assert.deepEqual(calls.at(-1)[1], archive);
+  await assert.rejects(provider.replaceSourceFromArchive(id, new Uint8Array([1, 2, 3])), /Invalid|gzip|archive/);
 });
 
 test('never passes credentials to deploy or undeploy', async () => {

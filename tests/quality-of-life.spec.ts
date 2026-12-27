@@ -70,6 +70,9 @@ test('a user can change their display name from /account', async ({ page }) => {
 	const newName = `E2E Dev Chef ${runId}`;
 
 	await page.goto('/account');
+	// Filling before Svelte hydrates updates only the DOM; the subsequent
+	// binding submits the old state. Wait until the page's JS is idle first.
+	await page.waitForLoadState('networkidle');
 	const nameField = page.getByLabel('Display name');
 	await nameField.fill(newName);
 	await expect(async () => {
