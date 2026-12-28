@@ -69,8 +69,9 @@ export class OpencodeSession {
 	private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	private reconnectFailures = 0;
 	private permissionPollTimer: ReturnType<typeof setTimeout> | null = null;
-	private permissionPollInFlight = false;
+	private permissionPollInFlight: number | null = null;
 	private permissionPollFailures = 0;
+	private generation = 0;
 
 	constructor(
 		private projectId: string,
@@ -80,12 +81,23 @@ export class OpencodeSession {
 	}
 
 	async init() {
+		const generation = ++this.generation;
+		this.destroyed = false;
+		this.connected = false;
+		this.reconnectFailures = 0;
+		this.permissionPollFailures = 0;
 		// A cold sandbox can take up to ~5min to provision (see
 		// docs/03_opencode_backend_spec.md), and the request that lands on a
 		// still-provisioning sandbox can fail transiently (proxy timeout,
 		// connection reset) well before that. Retry with backoff instead of
 		// surfacing a one-shot failure that only a manual page refresh recovers.
-		const modelsRes = await this.fetchWithRetry(`/api/kitchen/${this.projectId}/models`);
+		const modelsRes = await this.fetchWithRetry(
+			`/api/kitchen/${this.projectId}/models`,
+			undefined,
+			8,
+			generation
+		);
+		if (!this.isActive(generation)) return;
 		const { models, defaultModel, canSetKitchenDefault, kitchenDefaultOverride } =
 			(await modelsRes.json()) as {
 				models: ModelSummary[];
@@ -93,6 +105,7 @@ export class OpencodeSession {
 				canSetKitchenDefault: boolean;
 				kitchenDefaultOverride: ModelRef | null;
 			};
+		if (!this.isActive(generation)) return;
 		this.models = models;
 		this.canSetKitchenDefault = canSetKitchenDefault;
 		this.kitchenDefaultOverride = kitchenDefaultOverride;
@@ -101,65 +114,97 @@ export class OpencodeSession {
 		// src/routes/api/kitchen/[projectId]/models/+server.ts.
 		this.model = defaultModel ?? models[0] ?? null;
 
-		const sessionRes = await this.fetchWithRetry(`/api/kitchen/${this.projectId}/session`, {
-			method: 'POST',
-			headers: { 'content-type': 'application/json' },
-			body: JSON.stringify({ model: this.model })
-		});
+		const sessionRes = await this.fetchWithRetry(
+			`/api/kitchen/${this.projectId}/session`,
+			{
+				method: 'POST',
+				headers: { 'content-type': 'application/json' },
+				body: JSON.stringify({ model: this.model })
+			},
+			8,
+			generation
+		);
+		if (!this.isActive(generation)) return;
 		const { sessionId } = (await sessionRes.json()) as { sessionId: string };
+		if (!this.isActive(generation)) return;
 		this.sessionId = sessionId;
-		this.connect();
+		this.connect(generation);
 
 		// opencode doesn't durably-event permission requests, so we poll for
 		// them — see the note in the server-side permission route.
-		this.schedulePermissionPoll(1500);
+		this.schedulePermissionPoll(1500, generation);
 	}
 
-	private schedulePermissionPoll(delayMs: number) {
-		if (this.destroyed) return;
-		this.permissionPollTimer = setTimeout(() => this.pollPermissions(), delayMs);
+	private isActive(generation: number) {
+		return this.generation === generation;
 	}
 
-	private async fetchWithRetry(url: string, init?: RequestInit, maxAttempts = 8) {
+	private schedulePermissionPoll(delayMs: number, generation: number) {
+		if (this.destroyed || !this.isActive(generation)) return;
+		if (this.permissionPollTimer) clearTimeout(this.permissionPollTimer);
+		this.permissionPollTimer = setTimeout(() => this.pollPermissions(generation), delayMs);
+	}
+
+	private async fetchWithRetry(
+		url: string,
+		init?: RequestInit,
+		maxAttempts = 8,
+		generation = this.generation
+	) {
 		let lastErr: unknown;
 		for (let attempt = 0; attempt < maxAttempts; attempt++) {
-			if (attempt > 0) await new Promise((r) => setTimeout(r, Math.min(2000 * attempt, 15000)));
+			if (!this.isActive(generation)) throw new Error('OpenCode initialization was cancelled.');
+			if (attempt > 0) {
+				await new Promise((r) => setTimeout(r, Math.min(2000 * attempt, 15000)));
+				if (!this.isActive(generation)) throw new Error('OpenCode initialization was cancelled.');
+			}
 			try {
 				const res = await fetch(url, init);
+				if (!this.isActive(generation)) throw new Error('OpenCode initialization was cancelled.');
 				if (res.ok) return res;
 				lastErr = new Error(`${res.status} ${res.statusText}`);
 			} catch (err) {
 				lastErr = err;
+				if (!this.isActive(generation)) break;
 			}
 		}
 		throw lastErr instanceof Error ? lastErr : new Error(String(lastErr));
 	}
 
-	private async pollPermissions() {
-		if (!this.sessionId || this.destroyed || this.permissionPollInFlight) return;
-		this.permissionPollInFlight = true;
+	private async pollPermissions(generation: number) {
+		if (
+			!this.sessionId ||
+			this.destroyed ||
+			!this.isActive(generation) ||
+			this.permissionPollInFlight === generation
+		) {
+			return;
+		}
+		const sessionId = this.sessionId;
+		this.permissionPollInFlight = generation;
 		let ok = false;
 		try {
-			const res = await fetch(
-				`/api/kitchen/${this.projectId}/session/${this.sessionId}/permission`
-			);
+			const res = await fetch(`/api/kitchen/${this.projectId}/session/${sessionId}/permission`);
+			if (!this.isActive(generation)) return;
 			if (res.ok) {
 				const { permissions } = (await res.json()) as { permissions: PermissionRequest[] };
+				if (!this.isActive(generation)) return;
 				this.pendingPermissions = permissions;
 				ok = true;
 			}
 		} catch {
 			// Transient — next poll will retry, with backoff below.
 		} finally {
-			this.permissionPollInFlight = false;
+			if (this.permissionPollInFlight === generation) this.permissionPollInFlight = null;
 		}
+		if (!this.isActive(generation)) return;
 		// A busy/recovering sandbox is exactly when hammering it with a fixed
 		// 1.5s-interval poll is most harmful — it competes with whatever's
 		// actually taking the sandbox's attention and can prevent it from ever
 		// catching up. Back off on failure, capped at 15s; reset on success.
 		this.permissionPollFailures = ok ? 0 : this.permissionPollFailures + 1;
 		const delay = ok ? 1500 : Math.min(1500 * 2 ** this.permissionPollFailures, 15000);
-		this.schedulePermissionPoll(delay);
+		this.schedulePermissionPoll(delay, generation);
 	}
 
 	async replyPermission(requestId: string, reply: 'once' | 'always' | 'reject') {
@@ -207,7 +252,12 @@ export class OpencodeSession {
 
 	async destroySandbox() {
 		this.dispose();
-		await fetch(`/api/kitchen/${this.projectId}`, { method: 'DELETE' });
+		const generation = this.generation;
+		const response = await fetch(`/api/kitchen/${this.projectId}`, { method: 'DELETE' });
+		// A newer init owns the session now; an older teardown must not mark it
+		// destroyed or surface a stale failure into the new generation.
+		if (!this.isActive(generation)) return;
+		if (!response.ok) throw new Error(await response.text());
 		this.destroyed = true;
 	}
 
@@ -227,8 +277,8 @@ export class OpencodeSession {
 		}
 	}
 
-	private connect() {
-		if (!this.sessionId) return;
+	private connect(generation: number) {
+		if (!this.sessionId || this.destroyed || !this.isActive(generation)) return;
 		this.eventSource?.close();
 		const url = `/api/kitchen/${this.projectId}/session/${this.sessionId}/events${
 			this.lastSeq ? `?after=${this.lastSeq}` : ''
@@ -236,10 +286,15 @@ export class OpencodeSession {
 		const es = new EventSource(url);
 		this.eventSource = es;
 		es.onopen = () => {
+			if (!this.isActive(generation)) {
+				es.close();
+				return;
+			}
 			this.connected = true;
 			this.reconnectFailures = 0;
 		};
 		es.onmessage = (evt) => {
+			if (!this.isActive(generation)) return;
 			try {
 				this.apply(JSON.parse(evt.data) as SessionEvent);
 			} catch {
@@ -247,6 +302,10 @@ export class OpencodeSession {
 			}
 		};
 		es.onerror = () => {
+			if (!this.isActive(generation)) {
+				es.close();
+				return;
+			}
 			this.connected = false;
 			es.close();
 			if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
@@ -255,7 +314,7 @@ export class OpencodeSession {
 			// harmful, so back off (capped at 15s) on each consecutive failure.
 			this.reconnectFailures += 1;
 			const delay = Math.min(1500 * 2 ** (this.reconnectFailures - 1), 15000);
-			this.reconnectTimer = setTimeout(() => this.connect(), delay);
+			this.reconnectTimer = setTimeout(() => this.connect(generation), delay);
 		};
 	}
 
@@ -304,9 +363,17 @@ export class OpencodeSession {
 	}
 
 	dispose() {
+		// Invalidate every async continuation and timer callback belonging to
+		// the previous init, including requests already in flight.
+		this.generation += 1;
+		this.connected = false;
 		this.eventSource?.close();
+		this.eventSource = null;
 		if (this.reconnectTimer) clearTimeout(this.reconnectTimer);
+		this.reconnectTimer = null;
 		if (this.permissionPollTimer) clearTimeout(this.permissionPollTimer);
+		this.permissionPollTimer = null;
+		this.permissionPollInFlight = null;
 	}
 
 	private upsert(item: TimelineItem) {
