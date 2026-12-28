@@ -12,6 +12,7 @@
 		"check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
 		"test": "playwright test",
 		"test:unit": "node --experimental-strip-types --test tests/unit/*.test.mjs",
+		"test:cli": "node --test cli/test/*.test.mjs",
 		"test:starter": "npm ci --prefix starter --ignore-scripts && npm run check --prefix starter && npm audit --prefix starter --audit-level=high",
 		"snapshot:build": "node --env-file=.dev.vars scripts/build-daytona-snapshot.ts",
 		"types": "wrangler types --include-main-module=false && node scripts/finalize-worker-types.mjs"
