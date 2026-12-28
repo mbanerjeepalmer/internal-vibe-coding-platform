@@ -79,7 +79,7 @@
 								class="flex items-center justify-between rounded-lg border border-stone-200 bg-white px-4 py-3 text-sm text-stone-700 hover:bg-stone-50"
 							>
 								<span>{app.name}</span>
-								<span class="text-xs text-stone-400">{app.sandboxState}</span>
+								<span class="text-xs text-stone-400">{app.sandboxEnabled ? app.sandboxState : 'workspace off'}</span>
 							</a>
 						</li>
 					{/each}
