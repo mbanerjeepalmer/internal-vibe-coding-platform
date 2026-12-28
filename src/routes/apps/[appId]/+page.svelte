@@ -5,6 +5,7 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import FilesPanel from '$lib/components/FilesPanel.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
+	import MachineCredentialsPanel from '$lib/components/MachineCredentialsPanel.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
 	import { renderMarkdown } from '$lib/markdown';
@@ -37,6 +38,7 @@
 		appSecrets: Array<{ name: string; agentVisible: boolean; overridesKitchenSecret?: boolean }>;
 	} | null>(null);
 	let gitOpen = $state(false);
+	let machineOpen = $state(false);
 	let secretsBusy = $state(false);
 	let secretsError = $state<string | null>(null);
 	let secretName = $state('');
@@ -566,6 +568,16 @@
 					</span>
 				</button>
 				{#if gitOpen}<GitPanel appId={data.app.id} role={data.app.role} {sandboxEnabled} />{/if}
+				<button
+					type="button"
+					data-testid="machine-panel-toggle"
+					onclick={() => (machineOpen = !machineOpen)}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+				>
+					🤖 Machine agent
+					<span class="mt-0.5 block font-normal text-slate-500">Deploy and roll back from this Mac</span>
+				</button>
+				{#if machineOpen}<MachineCredentialsPanel appId={data.app.id} role={data.app.role} />{/if}
 				<button
 					type="button"
 					onclick={loadSecrets}
