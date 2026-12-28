@@ -1,6 +1,6 @@
 import type { RequestHandler } from './$types';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
-import { requireAppAccess } from '$lib/server/authz';
+import { requireSandboxAccess } from '$lib/server/authz';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 // Proxies an arbitrary port inside a project's sandbox (e.g. a dev server the
@@ -18,7 +18,7 @@ const proxy: RequestHandler = async (event) => {
 		return new Response('invalid port', { status: 400 });
 	}
 
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	const provider = getSandboxProvider(event.platform);
 	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
 		userId: user.id,

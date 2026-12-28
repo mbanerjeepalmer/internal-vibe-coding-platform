@@ -2,13 +2,13 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { createSession, listModels, resolveDefaultModel, switchModel } from '$lib/server/opencode/client';
-import { requireAppAccess } from '$lib/server/authz';
+import { requireSandboxAccess } from '$lib/server/authz';
 import { claimSharedOpencodeSession, getAppAccess } from '$lib/server/control-plane';
 import { effectiveAppSecrets } from '$lib/server/secrets';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 export const POST: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	// The App, rather than an individual chef/browser, owns its sandbox and
 	// OpenCode conversation. Reopening the App therefore resumes its timeline.
 	if (app.opencodeSessionId) return json({ sessionId: app.opencodeSessionId });

@@ -31,14 +31,17 @@ async function resyncAwakeAppSandboxes(
 ) {
 	const apps = await database
 		.prepare(
-			`SELECT a.id, a.kitchen_id AS kitchenId, k.agent_guidance AS agentGuidance, a.current_revision AS currentRevision
+			`SELECT a.id, a.kitchen_id AS kitchenId, k.agent_guidance AS agentGuidance, a.current_revision AS currentRevision,
+			 a.sandbox_enabled AS sandboxEnabled
 			 FROM apps a JOIN kitchens k ON k.id = a.kitchen_id WHERE a.kitchen_id = ?`
 		)
 		.bind(kitchenId)
-		.all<{ id: string; kitchenId: string; agentGuidance: string; currentRevision: string | null }>();
+		.all<{ id: string; kitchenId: string; agentGuidance: string; currentRevision: string | null; sandboxEnabled: number }>();
+	const enabledApps = apps.results.filter((app) => app.sandboxEnabled === 1);
+	if (!enabledApps.length) return;
 	const provider = getSandboxProvider(platform);
 	await Promise.all(
-		apps.results.map(async (app) => {
+		enabledApps.map(async (app) => {
 			const awake = await provider.isSandboxAwake(app.id).catch(() => false);
 			if (!awake) return;
 			const options = await resolveSandboxStartOptions(

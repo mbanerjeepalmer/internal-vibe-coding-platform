@@ -1,6 +1,6 @@
-import { json } from '@sveltejs/kit';
+import { isHttpError, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { requireAppAccess } from '$lib/server/authz';
+import { assertSandboxEnabled, requireAppAccess } from '$lib/server/authz';
 import type { AuthEnv } from '$lib/server/auth';
 import {
 	getAppRepository,
@@ -32,6 +32,7 @@ function repositoryView(repository: AppRepository) {
 }
 
 function errorResponse(error: unknown) {
+	if (isHttpError(error)) throw error;
 	if (error instanceof GitSourceError) {
 		return json({ error: error.message, code: error.code }, { status: error.status });
 	}
@@ -74,6 +75,9 @@ export const POST: RequestHandler = async (event) => {
 		const action = body.action ?? '';
 		const actions = new Set(['unlink', 'syncConnection', 'repositories', 'link', 'create', 'clone', 'pull', 'push']);
 		if (!actions.has(action)) throw new GitSourceError('Unknown Git action.', 'API_ERROR');
+		// Repository metadata and linking remain available to deployment-only
+		// Apps; only operations that touch the editor workspace need the switch.
+		if (action === 'clone' || action === 'pull' || action === 'push') assertSandboxEnabled(app);
 		if (action === 'unlink') {
 			await unlinkAppRepository(db, user, app.id);
 			return json({ success: true, repository: null });

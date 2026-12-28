@@ -22,6 +22,27 @@ export async function requireAppAccess(event: {
 	return { db, user: event.locals.user, app };
 }
 
+export const SANDBOX_DISABLED_MESSAGE =
+	'Coding workspace is disabled for this App. Enable it before using the sandbox or coding agent.';
+
+/** Enforces the per-App switch at the API boundary, not only in the UI. */
+export function assertSandboxEnabled(app: { sandboxEnabled: boolean | number }) {
+	if (app.sandboxEnabled === false || app.sandboxEnabled === 0) {
+		throw error(409, SANDBOX_DISABLED_MESSAGE);
+	}
+}
+
+/** Access for routes that can provision or operate an App's editor sandbox. */
+export async function requireSandboxAccess(event: {
+	platform?: App.Platform;
+	locals: App.Locals;
+	params: { projectId?: string };
+}) {
+	const access = await requireAppAccess(event);
+	assertSandboxEnabled(access.app);
+	return access;
+}
+
 /**
  * An OpenCode session id is an identifier, not authority.  Every session
  * endpoint is restricted to the App's one shared, server-recorded session so
@@ -32,7 +53,7 @@ export async function requireActiveAppSession(event: {
 	locals: App.Locals;
 	params: { projectId?: string; sessionId?: string };
 }) {
-	const access = await requireAppAccess(event);
+	const access = await requireSandboxAccess(event);
 	if (!access.app.opencodeSessionId || access.app.opencodeSessionId !== event.params.sessionId) {
 		throw error(404, 'OpenCode conversation not found.');
 	}

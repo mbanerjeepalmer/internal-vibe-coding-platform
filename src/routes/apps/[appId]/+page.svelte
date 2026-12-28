@@ -13,6 +13,10 @@
 	let { data }: { data: PageData } = $props();
 
 	const session = new OpencodeSession(data.app.id, data.app.sourceSavedAt);
+	let sandboxEnabled = $state(data.app.sandboxEnabled);
+	let sandboxSaving = $state(false);
+	let sandboxError = $state<string | null>(null);
+	let hasDeployment = $derived(session.deployed || Boolean(data.app.cfWorkerId));
 	let composerValue = $state('');
 	let ready = $state(false);
 	let initError = $state<string | null>(null);
@@ -53,7 +57,7 @@
 	let accessRuleType = $state<'email' | 'domain'>('email');
 	let accessRuleValue = $state('');
 
-	let panelTab = $state<'timeline' | 'preview' | 'menu'>('timeline');
+	let panelTab = $state<'timeline' | 'preview' | 'menu'>(data.app.sandboxEnabled ? 'timeline' : 'menu');
 	let rightPaneTab = $state<'preview' | 'files'>('preview');
 	let previewPort = $state('8787');
 	let previewSrc = $state<string | null>(null);
@@ -64,11 +68,27 @@
 	}
 
 	$effect(() => {
+		if (!sandboxEnabled) {
+			session.dispose();
+			ready = false;
+			initError = null;
+			return;
+		}
+
+		let active = true;
+		initError = null;
 		session
 			.init()
-			.then(() => (ready = true))
-			.catch((err) => (initError = err instanceof Error ? err.message : String(err)));
-		return () => session.dispose();
+			.then(() => {
+				if (active) ready = true;
+			})
+			.catch((err) => {
+				if (active) initError = err instanceof Error ? err.message : String(err);
+			});
+		return () => {
+			active = false;
+			session.dispose();
+		};
 	});
 
 	function submit(text: string) {
@@ -171,10 +191,17 @@
 	}
 
 	async function destroy() {
+		if (destroying || sandboxSaving) return;
 		if (!confirm('Destroy this sandbox? This stops (or deletes) it entirely.')) return;
 		destroying = true;
-		await session.destroySandbox();
-		destroying = false;
+		sandboxError = null;
+		try {
+			await session.destroySandbox();
+		} catch (err) {
+			sandboxError = err instanceof Error ? err.message : String(err);
+		} finally {
+			destroying = false;
+		}
 	}
 
 	let appName = $state(data.app.name);
@@ -190,6 +217,48 @@
 			headers: { 'x-sveltekit-action': 'true' }
 		});
 		if (!response.ok) appName = previous;
+	}
+
+	function sandboxActionError(body: { data?: unknown } | null) {
+		const fallback = 'Could not save the coding workspace setting.';
+		if (typeof body?.data === 'string') {
+			try {
+				const parsed = JSON.parse(body.data) as unknown;
+				if (Array.isArray(parsed) && typeof parsed[1] === 'string') return parsed[1];
+			} catch {}
+		}
+		if (body?.data && typeof body.data === 'object' && 'message' in body.data) {
+			return typeof body.data.message === 'string' ? body.data.message : fallback;
+		}
+		return fallback;
+	}
+
+	async function saveSandboxEnabled(enabled: boolean) {
+		if (destroying) return;
+		sandboxSaving = true;
+		sandboxError = null;
+		try {
+			const form = new FormData();
+			form.set('enabled', String(enabled));
+			const response = await fetch('?/setSandboxEnabled', {
+				method: 'POST',
+				body: form,
+				headers: { 'x-sveltekit-action': 'true' }
+			});
+			const body = (await response.json().catch(() => null)) as {
+				type?: string;
+				data?: unknown;
+			} | null;
+			if (!response.ok || body?.type === 'failure') {
+				throw new Error(sandboxActionError(body));
+			}
+			sandboxEnabled = enabled;
+			panelTab = enabled ? 'timeline' : 'menu';
+		} catch (err) {
+			sandboxError = err instanceof Error ? err.message : String(err);
+		} finally {
+			sandboxSaving = false;
+		}
 	}
 
 	async function loadSecrets() {
@@ -214,8 +283,8 @@
 					scope: secretScope,
 					name: secretName.trim(),
 					value: secretValue,
-					// Only a Kitchen secret can be deploy-only — an App secret has
-					// no other consumer than the agent building that App.
+					// Kitchen secrets can be hidden from the coding agent while
+					// remaining available to platform-mediated deployment.
 					agentVisible: secretScope === 'kitchen' ? secretAgentVisible : true
 				})
 			});
@@ -348,6 +417,7 @@
 	/>
 
 	<div class="flex items-center gap-1 border-b border-slate-200 bg-white px-3 pt-2 md:hidden">
+		{#if sandboxEnabled}
 		<button
 			type="button"
 			onclick={() => (panelTab = 'timeline')}
@@ -383,6 +453,14 @@
 				? 'border-blue-600 text-blue-700'
 				: 'border-transparent text-slate-500'}">App</button
 		>
+		{:else}
+			<button
+				type="button"
+				data-testid="mobile-app-menu-tab"
+				onclick={() => (panelTab = 'menu')}
+				class="rounded-t-md border-b-2 border-blue-600 px-3 py-1.5 text-xs font-medium text-blue-700"
+			>App settings</button>
+		{/if}
 	</div>
 
 	<div class="flex flex-1 overflow-hidden">
@@ -397,11 +475,45 @@
 			</p>
 			<div class="flex items-center gap-2 rounded-lg bg-white px-2.5 py-2 text-sm shadow-sm">
 				<span
-					class="h-1.5 w-1.5 shrink-0 rounded-full {session.busy ? 'bg-blue-500' : 'bg-emerald-500'}"
+					class="h-1.5 w-1.5 shrink-0 rounded-full {!sandboxEnabled
+						? 'bg-slate-300'
+						: session.busy
+							? 'bg-blue-500'
+							: 'bg-emerald-500'}"
 				></span>
 				<span class="truncate text-slate-700">{appName}</span>
 			</div>
 
+			<section class="mt-3 rounded-lg border border-slate-200 bg-white p-2.5" data-testid="coding-workspace-settings">
+				<div class="flex items-center justify-between gap-2">
+					<h2 class="text-xs font-semibold text-slate-800">Coding workspace</h2>
+					<span class="text-[11px] {sandboxEnabled ? 'text-emerald-700' : 'text-slate-400'}">
+						{sandboxEnabled ? 'On' : 'Off'}
+					</span>
+				</div>
+				{#if data.app.role === 'head_chef'}
+					<label class="mt-2 flex items-start gap-2 text-[11px] text-slate-600">
+						<input
+							type="checkbox"
+							data-testid="sandbox-enabled"
+							checked={sandboxEnabled}
+							disabled={sandboxSaving || destroying}
+							onchange={(event) => saveSandboxEnabled(event.currentTarget.checked)}
+							class="mt-0.5"
+						/>
+						<span>Enable sandbox and coding agent</span>
+					</label>
+				{:else}
+					<p class="mt-2 text-[11px] text-slate-500">Only the Head Chef can change this setting.</p>
+				{/if}
+				<p class="mt-2 text-[11px] leading-relaxed text-slate-500">
+					Off blocks new sandbox and coding-agent requests, but does not stop an in-flight turn or destroy an existing sandbox. The deployed Worker is unchanged; use Destroy sandbox separately for teardown.
+				</p>
+				{#if sandboxSaving}<p class="mt-1 text-[11px] text-slate-400">Saving…</p>{/if}
+				{#if sandboxError}<p class="mt-1 text-[11px] text-red-600" role="alert">{sandboxError}</p>{/if}
+			</section>
+
+			{#if sandboxEnabled}
 			<p class="mt-4 mb-2 px-2 text-[11px] font-semibold tracking-wide text-slate-400 uppercase">
 				Model
 			</p>
@@ -439,6 +551,7 @@
 			{:else}
 				<p class="text-shimmer px-2 text-xs text-slate-400">Waking up sandbox…</p>
 			{/if}
+			{/if}
 
 			<div class="mt-2 space-y-2 pt-2">
 				<button
@@ -448,9 +561,11 @@
 					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
 				>
 					🌿 Git repository
-					<span class="mt-0.5 block font-normal text-slate-500">Clone, pull, and push with GitHub</span>
+					<span class="mt-0.5 block font-normal text-slate-500">
+						{sandboxEnabled ? 'Clone, pull, and push with GitHub' : 'Repository and revision metadata'}
+					</span>
 				</button>
-				{#if gitOpen}<GitPanel appId={data.app.id} role={data.app.role} />{/if}
+				{#if gitOpen}<GitPanel appId={data.app.id} role={data.app.role} {sandboxEnabled} />{/if}
 				<button
 					type="button"
 					onclick={loadSecrets}
@@ -524,6 +639,7 @@
 					{#if storageError}<p class="text-[11px] text-red-600">{storageError}</p>{/if}
 				{/if}
 
+				{#if sandboxEnabled}
 				<button
 					type="button"
 					data-testid="app-skills-toggle"
@@ -566,7 +682,9 @@
 						{#if skillError}<p class="text-red-600">{skillError}</p>{/if}
 					</div>
 				{/if}
+				{/if}
 
+				{#if sandboxEnabled}
 				<button
 					type="button"
 					data-testid="save-source"
@@ -649,6 +767,7 @@
 						{/if}
 					</div>
 				{/if}
+				{/if}
 
 				<button
 					type="button"
@@ -661,7 +780,7 @@
 				</button>
 				{#if accessRules}
 					<div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600">
-						{#if !session.deployed}
+						{#if !hasDeployment}
 							<p>Deploy this app at least once before configuring access rules.</p>
 						{:else}
 							<p>
@@ -700,7 +819,7 @@
 					type="button"
 					data-testid="destroy-sandbox"
 					onclick={destroy}
-					disabled={destroying || session.destroyed}
+					disabled={destroying || sandboxSaving || session.destroyed}
 					class="w-full rounded-md border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-medium text-red-700 hover:bg-red-100 disabled:opacity-50"
 				>
 					{session.destroyed ? 'Sandbox destroyed' : destroying ? 'Destroying…' : '🗑️ Destroy sandbox'}
@@ -708,6 +827,7 @@
 			</div>
 		</aside>
 
+		{#if sandboxEnabled}
 		<section
 			class="min-w-0 flex-1 flex-col md:w-1/2 {panelTab === 'timeline' ? 'flex' : 'hidden md:flex'}"
 		>
@@ -933,5 +1053,22 @@
 				</div>
 			{/if}
 		</section>
+		{:else}
+		<section class="hidden min-w-0 flex-1 items-center justify-center p-8 md:flex" data-testid="workspace-disabled">
+			<div class="max-w-lg space-y-4 text-center">
+				<div class="text-3xl" aria-hidden="true">🚀</div>
+				<h1 class="text-lg font-semibold text-slate-800">Coding workspace is off</h1>
+				<p class="text-sm leading-relaxed text-slate-500">
+					This App will not provision a sandbox or start OpenCode. Its deployed Worker remains untouched; Git repository, secrets, storage, and access rules remain available from App settings.
+				</p>
+				<div class="rounded-lg border border-blue-100 bg-blue-50 p-4 text-left text-xs text-blue-900">
+					<p class="font-medium">Deploy an exact Git commit without the workspace</p>
+					<code class="mt-2 block break-all rounded bg-white/70 p-2">POST /api/kitchen/{data.app.id}/deploy/commit</code>
+					<p class="mt-2 leading-relaxed">Send a full 40-character commit SHA as <code>{'{"commit":"…"}'}</code>. The caller must be an authenticated App member with GitHub and deploy access.</p>
+				</div>
+				<p class="text-xs text-slate-400">Turn the workspace on in App settings to restore chat, files, preview, and workspace deploys.</p>
+			</div>
+		</section>
+		{/if}
 	</div>
 </div>

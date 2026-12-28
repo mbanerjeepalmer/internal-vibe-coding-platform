@@ -1,5 +1,6 @@
 import { test as setup } from '@playwright/test';
 import { provisionDevSession } from './helpers/dev-session';
+import { provisionWorkspaceFixture } from './helpers/workspace-fixture';
 
 const AUTH_FILE = 'playwright/.auth/dev-chef.json';
 
@@ -30,4 +31,5 @@ setup('authenticate as a dev chef', async ({ page, baseURL }) => {
 	await page.waitForURL('/home');
 
 	await page.context().storageState({ path: AUTH_FILE });
+	await provisionWorkspaceFixture();
 });

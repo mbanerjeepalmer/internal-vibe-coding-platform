@@ -34,7 +34,11 @@
 		repositories?: RepositorySummary[];
 	};
 
-	let { appId, role }: { appId: string; role: 'head_chef' | 'chef' } = $props();
+	let {
+		appId,
+		role,
+		sandboxEnabled
+	}: { appId: string; role: 'head_chef' | 'chef'; sandboxEnabled: boolean } = $props();
 	let status = $state<GitStatus | null>(null);
 	let busy = $state(false);
 	let error = $state('');
@@ -174,7 +178,11 @@
 	async function unlinkRepository() {
 		if (!confirm('Unlink this repository? Workspace files and R2 checkpoints will be kept.')) return;
 		const result = await runAction('unlink');
-		if (result) warning = 'Restart the sandbox before switching back to snapshot mode.';
+		if (result) {
+			warning = sandboxEnabled
+				? 'Restart the sandbox before switching back to snapshot mode.'
+				: 'Repository link removed. The disabled workspace was not changed.';
+		}
 	}
 
 	async function restartSandbox() {
@@ -194,7 +202,7 @@
 
 <div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600" data-testid="git-panel">
 	{#if error}<p class="text-red-600" role="alert">{error}{errorCode ? ` (${errorCode})` : ''}</p>{/if}
-	{#if errorCode === 'RESTART_REQUIRED'}
+	{#if errorCode === 'RESTART_REQUIRED' && sandboxEnabled}
 		<button type="button" data-testid="git-restart" disabled={busy} onclick={restartSandbox} class="rounded bg-amber-700 px-2 py-1 text-white disabled:opacity-50">Restart sandbox for Git mode</button>
 	{/if}
 	{#if notice}<p class="text-emerald-700">{notice}</p>{/if}
@@ -227,16 +235,22 @@
 			<p>Deployed: <code>{short(repository.deployedCommit)}</code></p>
 			{#if repository.workspaceSyncRequired}<p class="text-amber-700">Linked but not cloned yet.</p>{/if}
 		</div>
-		{#if !repository.baseCommit && role === 'head_chef'}
-			<button type="button" data-testid="git-clone" disabled={busy} onclick={cloneRepository} class="w-full rounded bg-blue-700 px-2 py-1 text-white disabled:opacity-50">Clone and replace workspace</button>
-		{/if}
-		{#if repository.baseCommit}
-			<button type="button" data-testid="git-pull" disabled={busy} onclick={pullRepository} class="w-full rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50">Pull latest</button>
-			<form class="space-y-1" onsubmit={(event) => { event.preventDefault(); void pushRepository(); }}>
-				<label class="block" for="git-commit-message">Commit message</label>
-				<textarea id="git-commit-message" data-testid="git-message" bind:value={commitMessage} rows="2" class="w-full rounded border border-slate-200 px-1.5 py-1" placeholder="Describe this change"></textarea>
-				<button type="submit" data-testid="git-push" disabled={busy || !commitMessage.trim()} class="w-full rounded bg-slate-800 px-2 py-1 text-white disabled:opacity-50">Push to GitHub</button>
-			</form>
+		{#if !sandboxEnabled}
+			<p data-testid="git-workspace-disabled" class="rounded bg-slate-50 p-2 text-slate-500">
+				Coding workspace is off. Repository metadata, linking, and exact-commit deployment stay available; clone, pull, and push require the workspace.
+			</p>
+		{:else}
+			{#if !repository.baseCommit && role === 'head_chef'}
+				<button type="button" data-testid="git-clone" disabled={busy} onclick={cloneRepository} class="w-full rounded bg-blue-700 px-2 py-1 text-white disabled:opacity-50">Clone and replace workspace</button>
+			{/if}
+			{#if repository.baseCommit}
+				<button type="button" data-testid="git-pull" disabled={busy} onclick={pullRepository} class="w-full rounded border border-slate-300 px-2 py-1 hover:bg-slate-50 disabled:opacity-50">Pull latest</button>
+				<form class="space-y-1" onsubmit={(event) => { event.preventDefault(); void pushRepository(); }}>
+					<label class="block" for="git-commit-message">Commit message</label>
+					<textarea id="git-commit-message" data-testid="git-message" bind:value={commitMessage} rows="2" class="w-full rounded border border-slate-200 px-1.5 py-1" placeholder="Describe this change"></textarea>
+					<button type="submit" data-testid="git-push" disabled={busy || !commitMessage.trim()} class="w-full rounded bg-slate-800 px-2 py-1 text-white disabled:opacity-50">Push to GitHub</button>
+				</form>
+			{/if}
 		{/if}
 		{#if role === 'head_chef'}
 			<button type="button" disabled={busy} onclick={unlinkRepository} class="text-red-700 underline">Unlink repository</button>

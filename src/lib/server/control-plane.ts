@@ -309,12 +309,12 @@ export async function listApps(db: D1Database, userId: string, kitchenId: string
 	if (!kitchen) throw new Error('You do not have access to this Kitchen.');
 	const result = await db
 		.prepare(
-			`SELECT id, name, sandbox_state AS sandboxState, updated_at AS updatedAt
+			`SELECT id, name, sandbox_state AS sandboxState, sandbox_enabled AS sandboxEnabled, updated_at AS updatedAt
 			 FROM apps WHERE kitchen_id = ? ORDER BY updated_at DESC`
 		)
 		.bind(kitchenId)
-		.all<{ id: string; name: string; sandboxState: string; updatedAt: string }>();
-	return result.results;
+		.all<{ id: string; name: string; sandboxState: string; sandboxEnabled: number; updatedAt: string }>();
+	return result.results.map((app) => ({ ...app, sandboxEnabled: app.sandboxEnabled === 1 }));
 }
 
 export async function markSandboxActive(db: D1Database, appId: string, opencodeSessionId: string) {
@@ -530,12 +530,13 @@ export async function acceptInvitation(db: D1Database, user: UserIdentity, token
 }
 
 export async function getAppAccess(db: D1Database, userId: string, appId: string) {
-	return db
+	const app = await db
 		.prepare(
 			`SELECT a.id, a.name, a.kitchen_id AS kitchenId, k.name AS kitchenName, a.git_branch AS gitBranch,
 			 a.current_revision AS currentRevision,
-			 a.sandbox_id AS sandboxId, a.opencode_session_id AS opencodeSessionId,
-			 a.source_saved_at AS sourceSavedAt,
+			 a.sandbox_id AS sandboxId, a.sandbox_state AS sandboxState, a.sandbox_enabled AS sandboxEnabled,
+			 a.opencode_session_id AS opencodeSessionId, a.source_saved_at AS sourceSavedAt,
+			 a.cf_worker_id AS cfWorkerId,
 			 k.agent_guidance AS agentGuidance,
 			 k.default_model_id AS defaultModelId, k.default_model_provider_id AS defaultModelProviderId,
 			 CASE WHEN om.role = 'owner' THEN 'head_chef' ELSE km.role END AS role
@@ -553,13 +554,17 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 			gitBranch: string;
 			currentRevision: string | null;
 			sandboxId: string | null;
+			sandboxState: string;
+			sandboxEnabled: number;
 			opencodeSessionId: string | null;
 			sourceSavedAt: string | null;
+			cfWorkerId: string | null;
 			agentGuidance: string;
 			defaultModelId: string | null;
 			defaultModelProviderId: string | null;
 			role: KitchenRole;
 		}>();
+	return app ? { ...app, sandboxEnabled: app.sandboxEnabled === 1 } : null;
 }
 
 /** Best-effort bookkeeping only — the R2 object (see app-source.ts) is the source of truth for whether a snapshot exists. */
@@ -586,6 +591,34 @@ export async function renameApp(db: D1Database, actor: UserIdentity, appId: stri
 	const kitchen = await getKitchenAccess(db, actor.id, app.kitchenId);
 	if (kitchen) await recordActivity(db, kitchen.organisationId, actor.id, 'app', appId, 'renamed');
 	return { id: appId, name: trimmed };
+}
+
+/** Head-Chef-only feature switch. Teardown is deliberately a separate action. */
+export async function setAppSandboxEnabled(
+	db: D1Database,
+	actorId: string,
+	appId: string,
+	enabled: boolean
+) {
+	const app = await getAppAccess(db, actorId, appId);
+	if (!app) throw new Error('You do not have access to this app.');
+	if (app.role !== 'head_chef') throw new Error('Only the Head Chef can change this App\'s coding workspace.');
+	await db
+		.prepare('UPDATE apps SET sandbox_enabled = ?, updated_at = ? WHERE id = ?')
+		.bind(enabled ? 1 : 0, now(), appId)
+		.run();
+	const kitchen = await getKitchenAccess(db, actorId, app.kitchenId);
+	if (kitchen) {
+		await recordActivity(
+			db,
+			kitchen.organisationId,
+			actorId,
+			'app',
+			appId,
+			enabled ? 'coding_workspace_enabled' : 'coding_workspace_disabled'
+		);
+	}
+	return { id: appId, sandboxEnabled: enabled };
 }
 
 /**
@@ -617,7 +650,7 @@ export async function getUserProfile(db: D1Database, viewerId: string, targetUse
 	const kitchens: Array<{
 		id: string;
 		name: string;
-		apps: Array<{ id: string; name: string; sandboxState: string; updatedAt: string }>;
+		apps: Array<{ id: string; name: string; sandboxState: string; sandboxEnabled: boolean; updatedAt: string }>;
 	}> = [];
 	for (const kitchen of targetKitchens.results) {
 		const viewerAccess = await getKitchenAccess(db, viewerId, kitchen.id);

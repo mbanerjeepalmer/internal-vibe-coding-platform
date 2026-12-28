@@ -2,7 +2,7 @@ import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { listModels, resolveDefaultModel } from '$lib/server/opencode/client';
-import { requireAppAccess } from '$lib/server/authz';
+import { requireSandboxAccess } from '$lib/server/authz';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 // The client's own startup sequence calls this route before /session (see
@@ -11,7 +11,7 @@ import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 // Kitchen skills and restoreSnapshot as /session and /prompt, or a
 // previously saved snapshot would silently never get restored.
 export const GET: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
 		userId: user.id,
 		requestOrigin: event.url.origin
