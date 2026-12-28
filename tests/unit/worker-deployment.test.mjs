@@ -116,7 +116,9 @@ test('fixed deployment steps preserve credential boundaries and reconcile secret
   const result = await runWorkerDeployment(container, input());
   assert.equal(result.success, true, result.log);
   assert.equal(result.deployed, true);
-  assert.equal(result.url, 'https://vibe-app.example.workers.dev');
+  assert.equal(result.url, 'https://vibe-app.vibe.kitchen');
+  assert.doesNotMatch(result.url, /workers\.dev/);
+  assert.match(result.log, /vibe-app\.example\.workers\.dev/);
   assert.equal(container.running, false);
 
   const commands = execCalls(calls);
@@ -154,6 +156,16 @@ test('fixed deployment steps preserve credential boundaries and reconcile secret
   assert.equal(calls.at(-1).kind, 'destroy');
 });
 
+test('an invalid platform Worker name fails before provisioning', async () => {
+  const { container, calls } = fixture();
+  const result = await runWorkerDeployment(container, input({ deploymentConfig: '{"name":"app.example.com"}' }));
+  assert.equal(result.success, false);
+  assert.equal(result.deployed, false);
+  assert.equal(result.url, undefined);
+  assert.match(result.log, /Invalid platform Worker name/);
+  assert.equal(calls.length, 0);
+});
+
 test('repositories without SQL migrations skip only the migration step', async () => {
   const { container, calls } = fixture();
   const result = await runWorkerDeployment(container, input({ hasMigrations: false }));
@@ -178,7 +190,7 @@ test('a post-deploy failure is reported as partial and never hidden', async () =
   const result = await runWorkerDeployment(container, input({ hasPackage: false }));
   assert.equal(result.success, false);
   assert.equal(result.deployed, true);
-  assert.equal(result.url, 'https://vibe-app.example.workers.dev');
+  assert.equal(result.url, 'https://vibe-app.vibe.kitchen');
   assert.equal(calls.at(-1).kind, 'destroy');
 });
 

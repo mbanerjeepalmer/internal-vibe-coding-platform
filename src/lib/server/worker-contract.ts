@@ -44,6 +44,7 @@ const PLATFORM_OWNED_FIELDS = new Set([
 	'routes',
 	'route',
 	'workers_dev',
+	'preview_urls',
 	'triggers',
 	'r2_buckets',
 	'kv_namespaces',

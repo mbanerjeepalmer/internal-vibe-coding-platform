@@ -22,6 +22,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run test:unit
+      - run: npm run test:cli
       - run: npm run test:starter
       - run: npm run build
 

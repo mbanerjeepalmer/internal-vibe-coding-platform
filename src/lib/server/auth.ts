@@ -1,7 +1,8 @@
 import { betterAuth } from 'better-auth';
 import { magicLink } from 'better-auth/plugins';
 import { Resend } from 'resend';
-import { extractEmailAddress, formatSender, renderEmailHtml } from './email-branding';
+import { extractEmailAddress, formatSender, renderEmailHtml } from './email-branding.ts';
+import { oauthProviderPlugins } from './oauth-provider.ts';
 
 /** Cloudflare secrets required by the authentication service. */
 export type AuthEnv = Pick<Env, 'DB'> & {
@@ -39,6 +40,8 @@ export function createAuth(env: AuthEnv, requestOrigin: string) {
 		database: env.DB,
 		secret: requireSecret(env, 'BETTER_AUTH_SECRET'),
 		baseURL: env.BETTER_AUTH_URL ?? requestOrigin,
+		disabledPaths: ['/token'],
+		session: { storeSessionInDatabase: true },
 		account: {
 			encryptOAuthTokens: true,
 			accountLinking: {
@@ -108,7 +111,8 @@ export function createAuth(env: AuthEnv, requestOrigin: string) {
 						throw new Error(`Resend could not deliver the magic link: ${result.error.message}`);
 					}
 				}
-			})
+			}),
+			...oauthProviderPlugins(env.DB)
 		]
 	});
 }

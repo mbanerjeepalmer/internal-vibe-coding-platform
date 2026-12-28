@@ -1,9 +1,10 @@
 import type { AuthEnv } from './auth.ts';
 import type { AppStorage } from './app-storage.ts';
+import { ensureAppAccessApplication } from './app-access-policy.ts';
 import { buildDeploymentConfig } from './deployment-config.ts';
 import type { AppRepository } from './git/control-plane.ts';
 import { GitSourceError, validateCommit, type GitWorkspaceFile } from './git/model.ts';
-import { workerNameForApp } from './worker-naming.ts';
+import { appUrlForWorker, workerNameForApp } from './worker-naming.ts';
 import {
 	prepareWorkerDeployment,
 	WorkerContractError,
@@ -32,6 +33,7 @@ type ExactDeploymentOverrides = {
 	loadCommit?: (repository: AppRepository, commit: string) => Promise<GitWorkspaceFile[]>;
 	getStorage?: (db: D1Database, appId: string, credentials: DeploymentCredentials) => Promise<AppStorage>;
 	getSecrets?: (db: D1Database, appId: string, keyMaterial: string | undefined) => Promise<Record<string, string>>;
+	ensureAccess?: (db: D1Database, appId: string, credentials: DeploymentCredentials) => Promise<unknown>;
 	getRunner?: () => Runner;
 	markDeployed?: (db: D1Database, appId: string, commit: string) => Promise<boolean>;
 	healthCheck?: (url: string) => Promise<HealthResult>;
@@ -43,28 +45,28 @@ export type ExactDeploymentResult = WorkerDeploymentResult & {
 	healthStatus?: number;
 };
 
-function validWorkersUrl(value: string): URL {
+function validAppUrl(value: string): URL {
 	const url = new URL(value);
 	if (
 		url.protocol !== 'https:' ||
-		(!url.hostname.endsWith('.workers.dev') && url.hostname !== 'workers.dev') ||
+		!url.hostname.endsWith('.vibe.kitchen') ||
 		url.username ||
 		url.password ||
 		(url.port && url.port !== '443')
 	) {
-		throw new Error('Refusing to smoke-test a non-Workers URL.');
+		throw new Error('Refusing to smoke-test a non-Vibe-Kitchen App URL.');
 	}
 	return url;
 }
 
-/** Retry only the public Workers URL returned by Wrangler, never repository input. */
+/** Retry only the platform-derived App URL, never repository or Wrangler output. */
 export async function checkDeployedWorker(
 	value: string,
 	fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
 	attempts = 12,
 	delayMs = 5000
 ): Promise<HealthResult> {
-	const url = validWorkersUrl(value);
+	const url = validAppUrl(value);
 	const healthUrl = new URL('/health', url);
 	let status: number | undefined;
 	for (let attempt = 0; attempt < attempts; attempt += 1) {
@@ -78,7 +80,7 @@ export async function checkDeployedWorker(
 			await response.body?.cancel().catch(() => {});
 			if (response.ok) return { ok: true, status };
 		} catch {
-			// A new workers.dev route can take a few seconds to become reachable.
+			// A new custom domain and certificate can take a few seconds to become reachable.
 		}
 		if (attempt + 1 < attempts && delayMs > 0) {
 			await new Promise((resolve) => setTimeout(resolve, delayMs));
@@ -117,7 +119,7 @@ export async function deployExactCommit(
 	});
 	context.stage = 'loadCommit';
 	const files = await loadCommit(repository, commit);
-	// Contract validation deliberately precedes D1 creation and container start.
+	// Contract validation deliberately precedes Access, D1 creation, and container start.
 	context.stage = 'contractValidation';
 	const prepared = await prepareWorkerDeployment(files);
 	context.stage = 'runtimeSecrets';
@@ -136,17 +138,18 @@ export async function deployExactCommit(
 			}
 		]);
 	}
+	context.stage = 'access';
+	const ensureAccess = overrides.ensureAccess ?? ensureAppAccessApplication;
+	await ensureAccess(context.db, context.app.id, context.credentials);
 	context.stage = 'storage';
 	const getStorage = overrides.getStorage ?? (async (db: D1Database, appId: string, credentials: DeploymentCredentials) => {
 		const { getOrCreateAppStorage } = await import('./app-storage.ts');
 		return getOrCreateAppStorage(db, appId, credentials);
 	});
 	const storage = await getStorage(context.db, context.app.id, context.credentials);
-	const deploymentConfig = buildDeploymentConfig(
-		prepared.configSource,
-		workerNameForApp(context.app.id),
-		storage
-	);
+	const workerName = workerNameForApp(context.app.id);
+	const publicUrl = appUrlForWorker(workerName);
+	const deploymentConfig = buildDeploymentConfig(prepared.configSource, workerName, storage);
 	const getRunner = overrides.getRunner ?? (() => {
 		const namespace = context.platform.env.WORKER_BUILDER;
 		if (!namespace) {
@@ -155,7 +158,7 @@ export async function deployExactCommit(
 		return namespace.getByName(`app:${context.app.id.toLowerCase()}`);
 	});
 	context.stage = 'runner';
-	const result = await getRunner().deploy({
+	const deployment = await getRunner().deploy({
 		archive: prepared.archive,
 		deploymentConfig,
 		hasPackage: prepared.hasPackage,
@@ -163,11 +166,14 @@ export async function deployExactCommit(
 		credentials: context.credentials,
 		secrets
 	});
+	// The platform target is authoritative even if a runner or Wrangler output
+	// contains an old workers.dev link.
+	const result = { ...deployment, url: deployment.deployed ? publicUrl : undefined };
 	const base = { ...result, revision: commit };
 
 	if (!result.success) return base;
 	if (!result.url) {
-		return { ...base, success: false, log: `${result.log}\nDeployment completed without a Workers URL.` };
+		return { ...base, success: false, log: `${result.log}\nDeployment completed without an App URL.` };
 	}
 	context.stage = 'healthCheck';
 	const healthCheck = overrides.healthCheck ?? checkDeployedWorker;
@@ -177,7 +183,7 @@ export async function deployExactCommit(
 			...base,
 			success: false,
 			healthStatus: health.status,
-			log: `${result.log}\nDeployed Worker smoke check failed${health.status ? ` with HTTP ${health.status}` : ''}. The revision was not recorded as successfully deployed.`
+			log: `${result.log}\nDeployed App smoke check failed${health.status ? ` with HTTP ${health.status}` : ''}. The revision was not recorded as successfully deployed.`
 		};
 	}
 
@@ -202,7 +208,7 @@ export async function deployExactCommit(
 				.first<{ cfWorkerId: string | null }>();
 			if (!existing?.cfWorkerId) {
 				const { getWorkerScriptId } = await import('./cloudflare-access.ts');
-				const workerId = await getWorkerScriptId(context.credentials, workerNameForApp(context.app.id));
+				const workerId = await getWorkerScriptId(context.credentials, workerName);
 				if (workerId) {
 					await context.db.prepare('UPDATE apps SET cf_worker_id = ? WHERE id = ?').bind(workerId, context.app.id).run();
 				}

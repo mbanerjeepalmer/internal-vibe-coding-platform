@@ -1,6 +1,7 @@
 import { serializeGzipTarArchive } from './git/archive.ts';
 import type { GitWorkspaceFile } from './git/model.ts';
 import { validateWorkerProject, type WorkerContractIssue } from './worker-contract.ts';
+import { appUrlForWorker } from './worker-naming.ts';
 
 const decoder = new TextDecoder();
 const encoder = new TextEncoder();
@@ -189,9 +190,14 @@ function redact(value: string, input: WorkerDeploymentInput): string {
 	return result;
 }
 
-function workerUrl(log: string): string | null {
-	const clean = log.replace(/\x1b\[[0-9;]*m/g, '');
-	return clean.match(/https:\/\/[a-z0-9.-]+\.workers\.dev/i)?.[0] ?? null;
+function configuredAppUrl(deploymentConfig: string): string {
+	const config = JSON.parse(deploymentConfig) as unknown;
+	if (!config || typeof config !== 'object' || Array.isArray(config)) {
+		throw new Error('Platform deployment config is not an object.');
+	}
+	const workerName = (config as { name?: unknown }).name;
+	if (typeof workerName !== 'string') throw new Error('Platform deployment config has no Worker name.');
+	return appUrlForWorker(workerName);
 }
 
 function secretNames(output: string): Set<string> {
@@ -242,6 +248,7 @@ export async function runWorkerDeployment(
 	};
 
 	try {
+		const publicUrl = configuredAppUrl(input.deploymentConfig);
 		if (container.running) await container.destroy('Replacing a previous deployment container');
 		container.start({
 			image: 'cloudflare/debian-trixie',
@@ -288,15 +295,14 @@ export async function runWorkerDeployment(
 				'.wrangler.vibe.jsonc'
 			], { cwd: WORK_DIR, env: deployEnv });
 		}
-		const deployedResult = await run('Deploy exact Worker revision', [
+		await run('Deploy exact Worker revision', [
 			WRANGLER_BIN,
 			'deploy',
 			'--config',
 			'.wrangler.vibe.jsonc'
 		], { cwd: WORK_DIR, env: deployEnv });
 		deployed = true;
-		url = workerUrl(deployedResult.stdout + deployedResult.stderr) ?? undefined;
-		if (!url) throw new Error('Wrangler deployed the Worker but no workers.dev URL was found in its output.');
+		url = publicUrl;
 
 		const listed = await run('List deployed runtime secrets', [
 			WRANGLER_BIN,

@@ -5,6 +5,7 @@
 	import Composer from '$lib/components/Composer.svelte';
 	import FilesPanel from '$lib/components/FilesPanel.svelte';
 	import GitPanel from '$lib/components/GitPanel.svelte';
+	import MachineCredentialsPanel from '$lib/components/MachineCredentialsPanel.svelte';
 	import { OpencodeSession, type PromptFile } from '$lib/opencode/session.svelte';
 	import { acceptAttribute, supportedCategoryLabel, supportsAnyAttachment, supportsAttachment } from '$lib/attachments';
 	import { renderMarkdown } from '$lib/markdown';
@@ -37,6 +38,7 @@
 		appSecrets: Array<{ name: string; agentVisible: boolean; overridesKitchenSecret?: boolean }>;
 	} | null>(null);
 	let gitOpen = $state(false);
+	let machineOpen = $state(false);
 	let secretsBusy = $state(false);
 	let secretsError = $state<string | null>(null);
 	let secretName = $state('');
@@ -568,6 +570,16 @@
 				{#if gitOpen}<GitPanel appId={data.app.id} role={data.app.role} {sandboxEnabled} />{/if}
 				<button
 					type="button"
+					data-testid="machine-panel-toggle"
+					onclick={() => (machineOpen = !machineOpen)}
+					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100"
+				>
+					🤖 Machine agent
+					<span class="mt-0.5 block font-normal text-slate-500">Deploy and roll back from this Mac</span>
+				</button>
+				{#if machineOpen}<MachineCredentialsPanel appId={data.app.id} role={data.app.role} />{/if}
+				<button
+					type="button"
 					onclick={loadSecrets}
 					disabled={secretsBusy}
 					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
@@ -760,7 +772,7 @@
 								<p class="mt-1">Revision <code>{session.deployResult.revision.slice(0, 12)}</code></p>
 							{/if}
 						{:else if session.deployResult.success}
-							<p>Deployed, but couldn't find the worker URL in the log.</p>
+							<p>Deployed without an App URL.</p>
 						{:else}
 							<p class="mb-1 font-medium">Deploy failed</p>
 							<pre class="max-h-32 overflow-y-auto whitespace-pre-wrap">{session.deployResult.log}</pre>
@@ -776,7 +788,7 @@
 					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
 				>
 					🔒 App access
-					<span class="mt-0.5 block font-normal text-slate-500">Restrict who can use this deployed app</span>
+					<span class="mt-0.5 block font-normal text-slate-500">Automatic Access policies for Kitchen members and organisation owners</span>
 				</button>
 				{#if accessRules}
 					<div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600">
@@ -785,8 +797,8 @@
 						{:else}
 							<p>
 								{accessRules.length
-									? 'Restricted — only these people can use the deployed app. Kitchen members always have access.'
-									: 'Anyone with the link can use this app. Add a rule below to restrict access.'}
+									? 'These additional people can use the app. Kitchen members and organisation owners always have access.'
+									: 'Kitchen members and organisation owners can use this app after Vibe Kitchen sign-in. Add rules below to allow other people.'}
 							</p>
 							<div class="space-y-1">
 								{#each accessRules as rule (rule.id)}
@@ -795,7 +807,7 @@
 										<button type="button" onclick={() => removeAccessRule(rule.id)} class="text-red-700 underline">Revoke</button>
 									</div>
 								{/each}
-								{#if !accessRules.length}<p>None yet.</p>{/if}
+								{#if !accessRules.length}<p>No additional rules.</p>{/if}
 							</div>
 							<form class="space-y-1" onsubmit={(event) => { event.preventDefault(); addAccessRule(); }}>
 								<select bind:value={accessRuleType} class="w-full rounded border border-slate-200 px-1 py-1">
@@ -809,7 +821,7 @@
 								/>
 								<button disabled={accessBusy || !accessRuleValue.trim()} class="w-full rounded bg-slate-800 px-2 py-1 text-white">Add rule</button>
 							</form>
-							<p class="text-slate-400">Changes apply immediately — no redeploy needed.</p>
+							<p class="text-slate-400">Changes apply immediately — no redeploy needed. <code>/health</code> stays public for deployment checks; keep it non-sensitive.</p>
 						{/if}
 					</div>
 				{/if}

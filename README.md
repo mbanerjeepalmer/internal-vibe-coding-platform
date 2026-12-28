@@ -30,6 +30,7 @@ npm run build
 - `docs/worker-contract-handover.md`: current implementation state, live verification evidence, preview resources, and remaining work.
 - `docs/git-repositories.md`: GitHub OAuth setup, clone/pull/push semantics, commit-tagged recovery, deployment authority, limits, and rollout checklist.
 - `docs/app-coding-workspace.md`: the per-App sandbox/OpenCode switch and deployment-only App behavior.
+- `docs/machine-agent.md`: App-scoped machine credentials, the `vk` CLI, deployment attempts, idempotency, leases, and rollback semantics. Install with `npm install --global ./cli`.
 - `docs/secrets-and-access.md`: authentication, roles, secret boundaries, and remaining hardening.
 - `docs/next-phase-status.md`: current increment and earlier platform baseline.
 - `AGENTS.md`: build/deploy runbook and project-specific agent instructions.

@@ -16,6 +16,8 @@ Keep `wrangler.jsonc` within the portable contract in `CONTRACT.md`. The short v
 - Supported top-level fields: `$schema`, `name`, `main`, `compatibility_date`, `compatibility_flags`, `assets`, `d1_databases`, `vars`, `minify`, and `observability`.
 - Do not add custom `build` commands, routes, triggers, account IDs, environment overrides, or additional Cloudflare bindings.
 - The local `name` and D1 IDs are placeholders. Vibe Kitchen replaces them with the App-owned Worker and database at deployment time.
+- Deployment disables `workers.dev` and preview URLs. The public App URL is the platform-derived `https://<worker-name>.vibe.kitchen`; do not add your own routes or routing settings.
+- Deployed Apps require sign-in by default for Kitchen members and organisation owners, using Vibe Kitchen's Better Auth OIDC provider behind Cloudflare Access. `/health` is public for deployment checks, so keep it non-sensitive; do not bypass or weaken Access or put credentials in URLs.
 - The starter pins Wrangler 4.177.0. Run `npm ci` after changing the lockfile. If dependencies are needed, commit both `package.json` and `package-lock.json`. Only `dev`, `test`, `check`, and `typecheck` package scripts are portable; deployment does not run arbitrary package scripts.
 
 ## Persistent storage

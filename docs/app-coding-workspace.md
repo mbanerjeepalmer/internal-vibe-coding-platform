@@ -32,6 +32,6 @@ Content-Type: application/json
 {"commit":"0123456789abcdef0123456789abcdef01234567"}
 ```
 
-The caller still needs App membership, authorized GitHub access to the linked repository, and the Kitchen deploy credentials. This switch does not create a non-interactive machine credential or bypass those checks. See [the Worker contract](./worker-contract.md) for validation, build, secret, smoke-test, and metadata behavior.
+The caller still needs App membership, authorized GitHub access to the linked repository, and the Kitchen deploy credentials. This switch does not bypass those checks. Head Chefs can issue separate App-scoped machine credentials for non-interactive agents; see [the machine deployment target](./machine-agent.md). See [the Worker contract](./worker-contract.md) for validation, build, secret, smoke-test, and metadata behavior.
 
 Dashboard status reconciliation also skips disabled Apps, so a set of deployment-only Apps does not require a configured sandbox provider merely to render.

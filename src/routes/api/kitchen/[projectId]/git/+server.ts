@@ -16,6 +16,8 @@ import { cloneWorkspace, pullWorkspace, pushWorkspace } from '$lib/server/git/sy
 import { d1SyncStore } from '$lib/server/git/sync-d1';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
+import { DeploymentError } from '$lib/server/deployment-errors';
+import { withDeploymentLease } from '$lib/server/deployment-lease';
 
 function repositoryView(repository: AppRepository) {
 	return {
@@ -33,6 +35,9 @@ function repositoryView(repository: AppRepository) {
 
 function errorResponse(error: unknown) {
 	if (isHttpError(error)) throw error;
+	if (error instanceof DeploymentError) {
+		return json({ error: error.message, code: error.code, deploymentId: error.deploymentId }, { status: error.status });
+	}
 	if (error instanceof GitSourceError) {
 		return json({ error: error.message, code: error.code }, { status: error.status });
 	}
@@ -79,7 +84,7 @@ export const POST: RequestHandler = async (event) => {
 		// Apps; only operations that touch the editor workspace need the switch.
 		if (action === 'clone' || action === 'pull' || action === 'push') assertSandboxEnabled(app);
 		if (action === 'unlink') {
-			await unlinkAppRepository(db, user, app.id);
+			await withDeploymentLease(db, app.id, () => unlinkAppRepository(db, user, app.id));
 			return json({ success: true, repository: null });
 		}
 		if (!env.GITHUB_CLIENT_ID || !env.GITHUB_CLIENT_SECRET) {
@@ -108,7 +113,9 @@ export const POST: RequestHandler = async (event) => {
 				throw new GitSourceError('Your GitHub account cannot read that repository.', 'UNAUTHORIZED', 403);
 			}
 			const head = await client.getBranch(ref);
-			const linked = await linkAppRepository(db, user, app.id, ref, head);
+			const linked = await withDeploymentLease(db, app.id, () =>
+				linkAppRepository(db, user, app.id, ref, head)
+			);
 			if (!linked) throw new GitSourceError('Repository link disappeared after creation.', 'NOT_FOUND', 404);
 			return json({ repository: repositoryView(linked), connection });
 		}
@@ -121,7 +128,9 @@ export const POST: RequestHandler = async (event) => {
 			});
 			const ref = { owner: created.owner, repo: created.name, branch: created.defaultBranch };
 			const head = await client.getBranch(ref);
-			const linked = await linkAppRepository(db, user, app.id, ref, head);
+			const linked = await withDeploymentLease(db, app.id, () =>
+				linkAppRepository(db, user, app.id, ref, head)
+			);
 			if (!linked) throw new GitSourceError('Repository link disappeared after creation.', 'NOT_FOUND', 404);
 			return json({ repository: repositoryView(linked), connection, created: true });
 		}
@@ -144,9 +153,17 @@ export const POST: RequestHandler = async (event) => {
 			options,
 			store: d1SyncStore(db, app.id, event.platform?.env.APP_SOURCE)
 		};
+		const refreshRepository = async () => {
+			const current = await getAppRepository(db, app.id);
+			if (!current) throw new GitSourceError('Repository was unlinked before workspace sync.', 'SYNC_REQUIRED', 409);
+			input.repository = current;
+		};
 
 		if (action === 'clone') {
-			const synced = await cloneWorkspace({ ...input, replaceWorkspace: body.replaceWorkspace === true });
+			const synced = await withDeploymentLease(db, app.id, async () => {
+				await refreshRepository();
+				return cloneWorkspace({ ...input, replaceWorkspace: body.replaceWorkspace === true });
+			});
 			return json({
 				success: true,
 				action,
@@ -156,10 +173,13 @@ export const POST: RequestHandler = async (event) => {
 			});
 		}
 		if (action === 'pull') {
-			const synced = await pullWorkspace({
-				...input,
-				discardChanges: body.discardChanges === true,
-				canDiscard: app.role === 'head_chef'
+			const synced = await withDeploymentLease(db, app.id, async () => {
+				await refreshRepository();
+				return pullWorkspace({
+					...input,
+					discardChanges: body.discardChanges === true,
+					canDiscard: app.role === 'head_chef'
+				});
 			});
 			return json({
 				success: true,
@@ -170,10 +190,13 @@ export const POST: RequestHandler = async (event) => {
 			});
 		}
 		if (action === 'push') {
-			const synced = await pushWorkspace({
-				...input,
-				message: body.message ?? '',
-				author: { name: user.name || user.email, email: user.email }
+			const synced = await withDeploymentLease(db, app.id, async () => {
+				await refreshRepository();
+				return pushWorkspace({
+					...input,
+					message: body.message ?? '',
+					author: { name: user.name || user.email, email: user.email }
+				});
 			});
 			return json({
 				success: true,
