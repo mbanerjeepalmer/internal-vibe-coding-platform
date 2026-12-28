@@ -115,17 +115,40 @@ export async function effectiveKitchenSecrets(db: D1Database, kitchenId: string,
 	return decryptRows(rows.results, key);
 }
 
+export async function listKitchenSecretMetadata(db: D1Database, kitchenId: string) {
+	const { results } = await db.prepare(
+		'SELECT id, name, agent_visible AS agentVisible, created_at AS createdAt, updated_at AS updatedAt FROM secrets WHERE kitchen_id = ? ORDER BY name'
+	).bind(kitchenId).all<Omit<SecretMetadata, 'scope'>>();
+	return results.map((secret) => ({ ...secret, scope: 'kitchen' as const, agentVisible: Boolean(secret.agentVisible) }));
+}
+
+export async function saveKitchenSecret(
+	db: D1Database,
+	userId: string,
+	kitchenId: string,
+	name: string,
+	value: string,
+	keyMaterial: string | undefined,
+	agentVisible: boolean
+) {
+	const { getKitchenAccess } = await import('./control-plane.ts');
+	const kitchen = await getKitchenAccess(db, userId, kitchenId);
+	if (!kitchen || kitchen.role !== 'head_chef') throw error(403, 'Only a Head Chef can manage Kitchen secrets.');
+	validateSecret('kitchen', name, value, agentVisible);
+	return writeSecret(db, userId, kitchen.id, 'kitchen', name, value, keyMaterial, agentVisible);
+}
+
 export async function listAppSecrets(db: D1Database, userId: string, appId: string) {
 	const app = await appAccess(db, userId, appId);
 	if (!app) throw error(404, 'App not found.');
 	const [kitchen, own] = await Promise.all([
-		db.prepare('SELECT id, name, agent_visible AS agentVisible, created_at AS createdAt, updated_at AS updatedAt FROM secrets WHERE kitchen_id = ? ORDER BY name').bind(app.kitchenId).all<Omit<SecretMetadata, 'scope'>>(),
+		listKitchenSecretMetadata(db, app.kitchenId),
 		db.prepare('SELECT id, name, agent_visible AS agentVisible, created_at AS createdAt, updated_at AS updatedAt FROM secrets WHERE app_id = ? ORDER BY name').bind(appId).all<Omit<SecretMetadata, 'scope'>>()
 	]);
-	const kitchenNames = new Set(kitchen.results.map((secret) => secret.name));
+	const kitchenNames = new Set(kitchen.map((secret) => secret.name));
 	return {
 		app,
-		kitchen: kitchen.results.map((secret) => ({ ...secret, scope: 'kitchen' as const, agentVisible: Boolean(secret.agentVisible) })),
+		kitchen,
 		appSecrets: own.results.map((secret) => ({
 			...secret,
 			scope: 'app' as const,
@@ -145,18 +168,34 @@ export async function saveSecret(
 	keyMaterial: string | undefined,
 	agentVisible = true
 ) {
+	validateSecret(scope, name, value, agentVisible);
+	const app = await appAccess(db, userId, appId);
+	if (!app) throw error(404, 'App not found.');
+	if (scope === 'kitchen' && app.role !== 'head_chef') throw error(403, 'Only a Head Chef can manage Kitchen secrets.');
+	return writeSecret(db, userId, scope === 'kitchen' ? app.kitchenId : appId, scope, name, value, keyMaterial, agentVisible);
+}
+
+function validateSecret(scope: SecretScope, name: string, value: string, agentVisible: boolean) {
 	if (!namePattern.test(name)) throw error(400, 'Secret names must be uppercase environment-variable names.');
 	if (PLATFORM_CREDENTIAL_NAMES.has(name) && (scope !== 'kitchen' || agentVisible)) {
 		throw error(400, `${name} is reserved for platform deployment credentials; store it only as a Kitchen deploy-only secret.`);
 	}
 	if (!value) throw error(400, 'Enter a secret value.');
-	const app = await appAccess(db, userId, appId);
-	if (!app) throw error(404, 'App not found.');
-	if (scope === 'kitchen' && app.role !== 'head_chef') throw error(403, 'Only a Head Chef can manage Kitchen secrets.');
+}
+
+async function writeSecret(
+	db: D1Database,
+	userId: string,
+	scopeId: string,
+	scope: SecretScope,
+	name: string,
+	value: string,
+	keyMaterial: string | undefined,
+	agentVisible: boolean
+) {
 	const encrypted = await encrypt(value, requireKey(keyMaterial));
 	const timestamp = new Date().toISOString();
 	const scopeColumn = scope === 'kitchen' ? 'kitchen_id' : 'app_id';
-	const scopeId = scope === 'kitchen' ? app.kitchenId : appId;
 	await db.prepare(
 		`INSERT INTO secrets (id, ${scopeColumn}, name, ciphertext, iv, agent_visible, created_by, created_at, updated_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
