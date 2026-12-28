@@ -65,9 +65,8 @@
 			>
 				<input
 					type="url"
-					required
 					bind:value={oidcCallbackUrl}
-					placeholder="https://team.cloudflareaccess.com/cdn-cgi/access/callback"
+					placeholder="Leave blank to auto-detect the team callback URL"
 					class="w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm"
 				/>
 				<button disabled={oidcBusy} class="self-start rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">

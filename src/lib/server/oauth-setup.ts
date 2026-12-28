@@ -64,6 +64,22 @@ function validCallbackUrl(value: string) {
 	return url.toString();
 }
 
+export async function detectCallbackUrl(apiBase: string, accountId: string, token: string, fetchImpl: typeof fetch) {
+	const response = await fetchImpl(`${apiBase}/accounts/${encodeURIComponent(accountId)}/access/organizations`, {
+		headers: { Authorization: `Bearer ${token}` }
+	});
+	const body = (await response.json()) as { success?: boolean; result?: { auth_domain?: string } };
+	const authDomain = body.result?.auth_domain;
+	if (!response.ok || !body.success || !authDomain) {
+		throw new DeploymentError(
+			'Could not determine the Cloudflare Access team domain. Check Access organization read permission or enter the callback URL manually.',
+			502,
+			'OIDC_TEAM_DOMAIN_REQUIRED'
+		);
+	}
+	return validCallbackUrl(`https://${authDomain}/cdn-cgi/access/callback`);
+}
+
 /** Register Better Auth as the Cloudflare OIDC provider without exposing either secret. */
 export async function setupPlatformOidc(input: {
 	db: D1Database;
@@ -75,7 +91,8 @@ export async function setupPlatformOidc(input: {
 	const existing = await getPlatformOidcConfig(input.db);
 	if (existing) return { config: existing, created: false as const };
 
-	const callbackUrl = validCallbackUrl(input.callbackUrl);
+	const requestedCallback = input.callbackUrl.trim();
+	const callbackUrl = requestedCallback ? validCallbackUrl(requestedCallback) : '';
 	const token = input.env.CLOUDFLARE_API_TOKEN;
 	const accountId = input.env.CLOUDFLARE_ACCOUNT_ID;
 	if (!token || !accountId) {
@@ -85,13 +102,16 @@ export async function setupPlatformOidc(input: {
 			'DEPLOY_CREDENTIALS_REQUIRED'
 		);
 	}
+	const fetchImpl = input.fetchImpl ?? globalThis.fetch.bind(globalThis);
+	const apiBase = (input.env.CLOUDFLARE_API_BASE ?? 'https://api.cloudflare.com/client/v4').replace(/\/$/, '');
+	const resolvedCallbackUrl = callbackUrl || await detectCallbackUrl(apiBase, accountId, token, fetchImpl);
 
 	const auth = createAuth(input.env, new URL(input.request.url).origin);
 	const client = await auth.api.adminCreateOAuthClient({
 		headers: input.request.headers,
 		body: {
 			client_name: 'Vibe Kitchen Cloudflare Access',
-			redirect_uris: [callbackUrl],
+			redirect_uris: [resolvedCallbackUrl],
 			scope: 'openid profile email',
 			grant_types: ['authorization_code'],
 			response_types: ['code'],
@@ -104,8 +124,6 @@ export async function setupPlatformOidc(input: {
 		throw new DeploymentError('Better Auth did not return OAuth client credentials.', 502, 'OIDC_SETUP_FAILED');
 	}
 
-	const fetchImpl = input.fetchImpl ?? globalThis.fetch.bind(globalThis);
-	const apiBase = (input.env.CLOUDFLARE_API_BASE ?? 'https://api.cloudflare.com/client/v4').replace(/\/$/, '');
 	const origin = new URL(input.request.url).origin;
 	const response = await fetchImpl(
 		`${apiBase}/accounts/${encodeURIComponent(accountId)}/access/identity_providers`,
@@ -145,7 +163,7 @@ export async function setupPlatformOidc(input: {
 	const config: PlatformOidcConfig = {
 		clientId: client.client_id,
 		identityProviderId,
-		callbackUrl,
+		callbackUrl: resolvedCallbackUrl,
 		createdAt: timestamp,
 		updatedAt: timestamp
 	};
