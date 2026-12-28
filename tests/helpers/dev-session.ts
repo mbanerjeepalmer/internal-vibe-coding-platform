@@ -31,7 +31,7 @@ function sqlString(value: string) {
 	return `'${value.replace(/'/g, "''")}'`;
 }
 
-function d1Exec(sql: string) {
+export function d1Exec(sql: string) {
 	execFileSync(
 		'npx',
 		['wrangler', 'd1', 'execute', 'ivcp-control-plane', '--local', '--command', sql],
