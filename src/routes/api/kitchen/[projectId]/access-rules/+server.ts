@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { requireAppAccess } from '$lib/server/authz';
 import { createAccessRule, listAccessRules, revokeAccessRule, type AccessRuleType } from '$lib/server/app-access';
 import { effectiveKitchenSecrets } from '$lib/server/secrets';
+import { DeploymentError } from '$lib/server/deployment-errors';
 
 // Mirrors the deploy route's credential resolution: a Kitchen-scoped
 // CLOUDFLARE_API_TOKEN/CLOUDFLARE_ACCOUNT_ID override beats the platform's
@@ -22,17 +23,22 @@ export const GET: RequestHandler = async (event) => {
 };
 
 export const POST: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
-	const body = (await event.request.json()) as { ruleType?: AccessRuleType; value?: string };
-	const creds = await cfCreds(db, app.kitchenId, event.platform);
-	await createAccessRule(
-		db,
-		user,
-		app.id,
-		{ ruleType: body.ruleType ?? 'email', value: String(body.value ?? '') },
-		creds
-	);
-	return json({ ok: true });
+	try {
+		const { db, user, app } = await requireAppAccess(event);
+		const body = (await event.request.json()) as { ruleType?: AccessRuleType; value?: string };
+		const creds = await cfCreds(db, app.kitchenId, event.platform);
+		await createAccessRule(
+			db,
+			user,
+			app.id,
+			{ ruleType: body.ruleType ?? 'email', value: String(body.value ?? '') },
+			creds
+		);
+		return json({ ok: true });
+	} catch (error) {
+		if (error instanceof DeploymentError) return json({ ok: false, error: error.message }, { status: error.status });
+		throw error;
+	}
 };
 
 export const DELETE: RequestHandler = async (event) => {

@@ -63,6 +63,7 @@ test('custom builds and platform-owned or unsupported Cloudflare capabilities ar
     account_id: 'another-account',
     routes: ['example.com/*'],
     workers_dev: false,
+    preview_urls: true,
     r2_buckets: [{ binding: 'OTHER', bucket_name: 'other' }],
     durable_objects: { bindings: [{ name: 'OTHER', class_name: 'Other' }] },
     env: { production: { name: 'other' } }
@@ -73,7 +74,7 @@ test('custom builds and platform-owned or unsupported Cloudflare capabilities ar
   });
   assert.equal(result.valid, false);
   assert.ok(codes(result).includes('CUSTOM_BUILD_NOT_SUPPORTED'));
-  assert.equal(codes(result).filter((code) => code === 'PLATFORM_OWNED_FIELD').length, 6);
+  assert.equal(codes(result).filter((code) => code === 'PLATFORM_OWNED_FIELD').length, 7);
 });
 
 test('unsafe entrypoints, asset bindings, and extra D1 targets fail closed', () => {

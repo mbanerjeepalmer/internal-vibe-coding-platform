@@ -58,12 +58,14 @@ Any App member can pull or push. Link/create/initial clone/unlink require Head C
 
 Deploy/undeploy generates `.wrangler.vibe.jsonc` from the source `wrangler.jsonc`. It preserves application entrypoint, assets, compatibility, and build settings but overrides:
 
-- Worker `name` and `workers_dev`;
-- routes and scheduled triggers;
+- Worker `name`, `workers_dev`/`preview_urls`, and the exact platform-assigned `<worker-name>.vibe.kitchen` custom domain;
+- repository-selected routes and scheduled triggers;
 - account-level bindings, including D1/R2/KV/Durable Objects/Queues/other services;
 - the App's D1 binding with the control-plane-linked database.
 
 The generated config is excluded from snapshots and Git diffs. This prevents repository source from selecting a different Worker, route, or database. Arbitrary project build commands still run in the sandbox with the existing deploy-credential risk documented in `secrets-and-access.md`; platform-mediated builds remain future hardening.
+
+Public App URLs do not require Workers for Platforms, but use the shared-account custom-domain model and zone quota described in [the Worker contract](./worker-contract.md#deployment-url). The Kitchen deploy credential needs permission to attach hostnames in `vibe.kitchen` and **Access: Apps and Policies Write**; cross-account routing is not supported. Better Auth is the OIDC provider, registered by an Executive Chef with **Access: Identity Providers Write**. Access is configured before deployment for Kitchen members, organisation owners, and custom rules, with only `/health` public for smoke checks.
 
 ## Input limits and unsupported content
 

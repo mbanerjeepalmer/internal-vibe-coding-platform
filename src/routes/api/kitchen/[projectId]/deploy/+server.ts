@@ -3,6 +3,7 @@ import type { RequestHandler } from './$types';
 import { getSandboxProvider, workerNameForApp } from '$lib/server/opencode/sandbox';
 import { requireSandboxAccess } from '$lib/server/authz';
 import { getAppStorage, getOrCreateAppStorage } from '$lib/server/app-storage';
+import { ensureAppAccessApplication } from '$lib/server/app-access-policy';
 import { effectiveAppSecrets } from '$lib/server/secrets';
 import { getDeployCredentials } from '$lib/server/deploy-credentials';
 import { getWorkerScriptId } from '$lib/server/cloudflare-access';
@@ -75,6 +76,7 @@ async function post(event: Event, { db, user, app }: Access) {
 			}
 		}
 
+		await ensureAppAccessApplication(db, app.id, creds);
 		const storage = await getOrCreateAppStorage(db, app.id, creds);
 		const result = await provider.deployProject(app.id, creds, storage, secrets);
 		if (result.success) {

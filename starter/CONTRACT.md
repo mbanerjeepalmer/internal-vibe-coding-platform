@@ -17,6 +17,12 @@ The local `name` and D1 names/IDs are placeholders; Vibe Kitchen replaces them. 
 
 Custom builds, routes, triggers, account IDs, environment overrides, R2, Durable Objects, Queues, Workflows, AI, Vectorize, Hyperdrive, and other bindings are not supported. Do not add them speculatively.
 
+## Deployment URL
+
+Vibe Kitchen disables `workers.dev` and preview URLs and attaches the exact `<worker-name>.vibe.kitchen` custom domain. The platform derives and returns `https://<worker-name>.vibe.kitchen`; repository configuration cannot select a different public target.
+
+Cloudflare Access protects the App by default for Kitchen members and organisation owners, using Vibe Kitchen's Better Auth OIDC provider. `/health` is the only public path override, used by deployment smoke checks, so keep it non-sensitive. Do not add authentication bypasses or put credentials in URLs.
+
 ## Dependencies and scripts
 
 If `package.json` exists, commit `package-lock.json` too. This starter pins Wrangler 4.177.0. Only `dev`, `test`, `check`, and `typecheck` scripts are portable. Deployment does not run arbitrary package scripts or custom Wrangler build commands.

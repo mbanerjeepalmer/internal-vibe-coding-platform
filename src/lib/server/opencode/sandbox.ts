@@ -17,7 +17,7 @@ import { parseGzipTarArchive } from '../git/archive.ts';
 import { GitSourceError } from '../git/model.ts';
 import { buildDeploymentConfig } from '../deployment-config.ts';
 import { replaceLocalSourceFromArchive } from './local-source.ts';
-import { workerNameForApp } from '../worker-naming.ts';
+import { appUrlForWorker, workerNameForApp } from '../worker-naming.ts';
 
 export { workerNameForApp } from '../worker-naming.ts';
 
@@ -255,7 +255,7 @@ const DAYTONA_SNAPSHOT = `vibe-kitchen-opencode-${OPENCODE_VERSION}-cpu4-mem8gb`
 // opencode.ai, not OpenAI directly, so without this every one of those
 // models fails every prompt.
 const DOMAIN_ALLOW_LIST =
-	'api.cloudflare.com,*.cloudflare.com,workers.dev,*.workers.dev,api.openai.com,opencode.ai,*.opencode.ai,registry.npmjs.org,*.npmjs.org';
+	'api.cloudflare.com,*.cloudflare.com,workers.dev,*.workers.dev,vibe.kitchen,*.vibe.kitchen,api.openai.com,opencode.ai,*.opencode.ai,registry.npmjs.org,*.npmjs.org';
 
 /**
  * A minimal Workers project seeded into the agent's working directory before
@@ -394,14 +394,20 @@ means:
   - **Inline in the Worker**: build the response (HTML string, JSON, etc.)
     directly inside \`index.js\`'s \`fetch\` handler.
 - **The platform owns the deployment target.** Deploy generates a temporary
-  \`.wrangler.vibe.jsonc\` with the correct Worker name, \`workers.dev\`
-  routing, and this App's D1 binding. Keep your source file's \`main\`,
+  \`.wrangler.vibe.jsonc\` with the correct Worker name, this App's exact
+  \`<worker-name>.vibe.kitchen\` custom domain, and its D1 binding. The
+  \`workers.dev\` subdomain and preview URLs are disabled. Keep your source file's \`main\`,
   \`assets\`, compatibility, and build settings. Custom routes, triggers, and
   account-level bindings are removed from the generated config. The temporary
   file is excluded from snapshots and Git pushes.
-- **The live URL comes from \`workers.dev\`.** The generated config enables the
-  default subdomain, and the platform reads the \`*.workers.dev\` link from
-  \`wrangler deploy\`'s output.
+- **The live URL is \`https://<worker-name>.vibe.kitchen\`.** The platform
+  derives it from the App-owned Worker name; it does not use a random
+  \`*.workers.dev\` address or scrape Wrangler's output.
+- **Deployed Apps use Cloudflare Access by default.** Kitchen members and
+  organisation owners sign in through Vibe Kitchen's Better Auth OIDC provider;
+  \`/health\` alone stays public for deployment checks, so keep it
+  non-sensitive. Do not bypass Access or put credentials in URLs. An Access
+  prompt on the live URL is expected, not an application bug.
 - **Install dependencies before the user clicks Deploy.** \`wrangler deploy\`
   bundles from what is already on disk; it does not run \`npm install\` for
   you. If you add a package to \`package.json\`, run \`npm install\` yourself in
@@ -738,7 +744,11 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 					{ cwd, env: { ...process.env, ...creds, ...environment }, timeout: 120_000 }
 				);
 				const log = `${stdout}\n${stderr}`;
-				return { success: true, log, url: log.match(/https:\/\/\S+\.workers\.dev/)?.[0] };
+				return {
+					success: true,
+					log,
+					...(args[0] === 'deploy' ? { url: appUrlForWorker(expectedName) } : {})
+				};
 			} catch (err) {
 				const log =
 					err && typeof err === 'object' && 'stdout' in err
@@ -1193,7 +1203,7 @@ rm -rf ${staging} ${backup} ${archivePath}`;
 		return {
 			success: result.exitCode === 0,
 			log: `${prefix}${log}`,
-			url: log.match(/https:\/\/\S+\.workers\.dev/)?.[0]
+			...(result.exitCode === 0 && args === 'deploy' ? { url: appUrlForWorker(expectedName) } : {})
 		};
 	}
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkDeployedWorker, deployExactCommit } from '../../src/lib/server/exact-deployment.ts';
 import { WorkerContractError } from '../../src/lib/server/worker-deployment.ts';
 import { GitSourceError } from '../../src/lib/server/git/model.ts';
+import { DeploymentError } from '../../src/lib/server/deployment-errors.ts';
 import { parseGzipTarArchive } from '../../src/lib/server/git/archive.ts';
 
 const APP_ID = '13d9fc52-4049-437e-87f2-82c125c950ad';
@@ -74,6 +75,10 @@ function fixture(overrides = {}) {
       calls.push('secrets');
       return { API_KEY: 'runtime-secret' };
     },
+    ensureAccess: async () => {
+      calls.push('access');
+      return 'access-app';
+    },
     getRunner: () => ({
       deploy: async (input) => {
         calls.push('runner');
@@ -107,16 +112,19 @@ test('exact deployment validates, uses platform targets, and records the request
   const result = await deployExactCommit(context(), overrides);
   assert.equal(result.success, true, result.log);
   assert.equal(result.revision, COMMIT);
+  assert.equal(result.url, `https://vibe-${APP_ID}.vibe.kitchen`);
   assert.equal(result.healthStatus, 200);
   assert.deepEqual(marked, [COMMIT]);
   assert.notEqual(marked[0], BASE);
-  assert.deepEqual(calls, ['load', 'secrets', 'storage', 'runner', 'health', 'mark', 'cache']);
+  assert.deepEqual(calls, ['load', 'secrets', 'access', 'storage', 'runner', 'health', 'mark', 'cache']);
 
   assert.equal(runnerInput.length, 1);
   const input = runnerInput[0];
   const config = JSON.parse(input.deploymentConfig);
   assert.equal(config.name, `vibe-${APP_ID}`);
-  assert.equal(config.workers_dev, true);
+  assert.equal(config.workers_dev, false);
+  assert.equal(config.preview_urls, false);
+  assert.deepEqual(config.routes, [{ pattern: `vibe-${APP_ID}.vibe.kitchen`, custom_domain: true }]);
   assert.equal(config.main, 'index.js');
   assert.deepEqual(config.d1_databases, [{
     binding: 'DB',
@@ -174,6 +182,22 @@ test('public vars cannot collide with runtime secrets or reach provisioning', as
   assert.deepEqual(calls, ['load', 'secrets']);
 });
 
+test('access configuration failure happens before storage or runner provisioning', async () => {
+  const { calls, overrides } = fixture({
+    ensureAccess: async () => {
+      calls.push('access');
+      throw new DeploymentError('Access configuration failed', 502, 'ACCESS_CONFIGURATION_FAILED');
+    },
+    getStorage: async () => { throw new Error('storage must not be called'); },
+    getRunner: () => { throw new Error('runner must not be called'); }
+  });
+  await assert.rejects(
+    () => deployExactCommit(context(), overrides),
+    (error) => error instanceof DeploymentError && error.code === 'ACCESS_CONFIGURATION_FAILED'
+  );
+  assert.deepEqual(calls, ['load', 'secrets', 'access']);
+});
+
 test('runner failure and partial failure never record a successful revision', async () => {
   for (const deployed of [false, true]) {
     const { overrides, marked } = fixture({
@@ -182,7 +206,7 @@ test('runner failure and partial failure never record a successful revision', as
           success: false,
           deployed,
           log: 'step failed',
-          ...(deployed ? { url: 'https://vibe-app.example.workers.dev' } : {})
+          url: 'https://vibe-app.example.workers.dev'
         })
       }),
       healthCheck: async () => { throw new Error('health must not be called'); },
@@ -192,6 +216,7 @@ test('runner failure and partial failure never record a successful revision', as
     assert.equal(result.success, false);
     assert.equal(result.deployed, deployed);
     assert.equal(result.revision, COMMIT);
+    assert.equal(result.url, deployed ? `https://vibe-${APP_ID}.vibe.kitchen` : undefined);
     assert.deepEqual(marked, []);
   }
 });
@@ -227,13 +252,15 @@ test('a missing repository fails before downloading source', async () => {
   );
 });
 
-test('HTTP smoke checks are restricted to Workers URLs and retry transient failures', async () => {
-  await assert.rejects(() => checkDeployedWorker('https://example.com', async () => new Response('no')), /non-Workers URL/);
+test('HTTP smoke checks are restricted to Vibe Kitchen App URLs and retry transient failures', async () => {
+  await assert.rejects(() => checkDeployedWorker('https://example.com', async () => new Response('no')), /non-Vibe-Kitchen App URL/);
+  await assert.rejects(() => checkDeployedWorker('https://vibe-app.example.workers.dev', async () => new Response('no')), /non-Vibe-Kitchen App URL/);
+  await assert.rejects(() => checkDeployedWorker('https://vibe.kitchen', async () => new Response('no')), /non-Vibe-Kitchen App URL/);
   let calls = 0;
   let requestedPath;
   let cacheControl;
   const result = await checkDeployedWorker(
-    'https://vibe-app.example.workers.dev',
+    'https://vibe-app.vibe.kitchen',
     async (input, init) => {
       calls += 1;
       requestedPath = new URL(String(input)).pathname;

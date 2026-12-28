@@ -12,7 +12,7 @@ import { GitSourceError } from '../../src/lib/server/git/model.ts';
 
 const COMMIT = 'a'.repeat(40);
 const OTHER_COMMIT = 'b'.repeat(40);
-const URL = 'https://vibe-app.example.workers.dev';
+const URL = 'https://vibe-app.vibe.kitchen';
 
 function fixture() {
 	const records = [];
@@ -249,6 +249,20 @@ test('contract and Git failures preserve safe structured errors', async () => {
 	assert.equal(git.record.errorStatus, 404);
 	assert.match(git.record.log, /repository, branch, or commit was not found/i);
 	assert.equal(git.record.log.includes('Repository missing'), false);
+});
+
+test('access configuration failures preserve their safe structured error', async () => {
+	const { store } = fixture();
+	const { record } = await createDeployment(input(store, {
+		execute: async () => {
+			throw new DeploymentError('Automatic authentication could not be configured.', 502, 'ACCESS_CONFIGURATION_FAILED');
+		}
+	}));
+	assert.equal(record.status, 'failed');
+	assert.equal(record.errorCode, 'ACCESS_CONFIGURATION_FAILED');
+	assert.equal(record.errorStatus, 502);
+	assert.equal(record.errorMessage, 'Automatic authentication could not be configured.');
+	assert.equal(deploymentHttpStatus(record), 502);
 });
 
 test('unexpected errors do not leak internal messages into the attempt', async (t) => {

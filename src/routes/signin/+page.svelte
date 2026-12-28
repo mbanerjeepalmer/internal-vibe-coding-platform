@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { authClient } from '$lib/auth-client';
 	import { getInboxSearchLink } from '$lib/inbox-search';
@@ -13,7 +14,12 @@
 	let status = $state<'idle' | 'sending' | 'sent' | 'error'>('idle');
 	let errorMessage = $state('');
 
-	let next = $derived(page.url.searchParams.get('next') ?? '/home');
+	let next = $derived.by(() => {
+		if (page.url.searchParams.has('sig')) return `${page.url.pathname}${page.url.search}`;
+		return page.url.searchParams.get('next') ?? '/home';
+	});
+	let oauthResume = $derived(page.url.searchParams.has('sig') && data.signedIn);
+	let resumeError = $state('');
 	let prefillLocked = $derived(page.url.searchParams.get('lock') === '1');
 	let inboxLink = $derived(getInboxSearchLink(email, data.sendingDomain));
 
@@ -29,6 +35,13 @@
 		} catch {
 			// Private browsing / storage disabled — just skip the prefill.
 		}
+	});
+
+	onMount(() => {
+		if (!oauthResume) return;
+		void authClient.oauth2.continue({}).then(({ error }) => {
+			if (error) resumeError = error.message ?? 'Could not resume this authorization request.';
+		});
 	});
 
 	async function submit(e: Event) {
@@ -65,7 +78,13 @@
 			<a href="/" class="text-amber-700 hover:underline">What's this?</a>
 		</p>
 
-		{#if status === 'sent'}
+		{#if oauthResume}
+			<p class="mb-4 text-sm text-stone-600">Finishing secure sign-in…</p>
+			{#if resumeError}
+				<p class="mb-3 text-xs text-red-600">{resumeError}</p>
+				<a href={next} class="text-sm text-amber-700 underline">Try again</a>
+			{/if}
+		{:else if status === 'sent'}
 			<p class="mb-4 text-sm text-stone-600">
 				Check <strong>{email}</strong> for a sign-in link. It expires in 15 minutes.
 			</p>

@@ -103,7 +103,8 @@ The existing browser exact-deploy endpoint uses the same attempt service and loc
 - Durable asynchronous execution with reconnectable progress and cancellation;
 - exact-commit undeploy with explicit data/secret semantics;
 - selected-repository, read-only GitHub App installations and narrower Cloudflare credentials;
-- preview/production separation, custom domains, and additional bindings;
+- preview/production separation and additional bindings;
+- cross-account App routing and capacity beyond the shared zone's regular-Worker custom-domain quota;
 - broader history, log export, and operational metrics.
 
 Until those land, use this pilot only with trusted Apps and agents, and inspect any `partial` or `unknown` attempt before retrying.

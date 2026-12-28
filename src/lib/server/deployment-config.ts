@@ -1,11 +1,12 @@
 import { parse, type ParseError } from 'jsonc-parser';
+import { appHostnameForWorker } from './worker-naming.ts';
 
 export type DeploymentStorage = { databaseId: string; databaseName: string };
 
 /**
  * Only application source/build settings cross the deployment boundary. Use an
  * allowlist, not a list of bindings to remove: Wrangler adds new target-owning
- * fields over time, and account_id/routes/custom domains are not repo authority.
+ * fields over time. Account, routes, and custom domains are platform authority.
  */
 const APPLICATION_CONFIG_FIELDS = new Set([
 	'main',
@@ -56,7 +57,9 @@ export function buildDeploymentConfig(
 		if (APPLICATION_CONFIG_FIELDS.has(field)) config[field] = fieldValue;
 	}
 	config.name = expectedWorkerName;
-	config.workers_dev = true;
+	config.workers_dev = false;
+	config.preview_urls = false;
+	config.routes = [{ pattern: appHostnameForWorker(expectedWorkerName), custom_domain: true }];
 	if (storage) {
 		config.d1_databases = [
 			{

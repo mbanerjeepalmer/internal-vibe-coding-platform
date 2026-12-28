@@ -89,7 +89,7 @@ test('D1 deployment store persists attempts and enforces lease/idempotency uniqu
 
 	pending.status = 'succeeded';
 	pending.stage = 'complete';
-	pending.workerUrl = 'https://vibe-app.example.workers.dev';
+	pending.workerUrl = 'https://vibe-app.vibe.kitchen';
 	pending.healthStatus = 200;
 	pending.log = 'deployed';
 	pending.finishedAt = new Date().toISOString();
@@ -100,7 +100,7 @@ test('D1 deployment store persists attempts and enforces lease/idempotency uniqu
 	assert.equal(completed.status, 'succeeded');
 	assert.equal(completed.commit, 'a'.repeat(40));
 	assert.equal(completed.repository.branch, 'main');
-	assert.equal(completed.workerUrl, 'https://vibe-app.example.workers.dev');
+	assert.equal(completed.workerUrl, 'https://vibe-app.vibe.kitchen');
 	assert.equal((await store.list('app-1', 20)).length, 1);
 
 	await store.insert(record({ id: 'deployment-2', idempotencyKey: 'key-2', status: 'succeeded', stage: 'complete' }));

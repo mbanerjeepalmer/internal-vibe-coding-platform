@@ -314,7 +314,12 @@ export async function createDeployment(input: CreateDeploymentInput) {
 		} catch (error) {
 			record.status = 'failed';
 			record.stage = stage.current;
-			if (error instanceof WorkerContractError) {
+			if (error instanceof DeploymentError) {
+				record.errorCode = error.code;
+				record.errorMessage = error.message;
+				record.errorStatus = error.status;
+				record.log = cap(error.message, DEPLOYMENT_LOG_LIMIT);
+			} else if (error instanceof WorkerContractError) {
 				record.errorCode = 'CONTRACT_INVALID';
 				record.errorMessage = error.message;
 				record.errorStatus = 422;

@@ -44,8 +44,10 @@ triggers, account IDs, and additional Cloudflare bindings are rejected by the
 validator rather than silently accepted.
 
 R2, Durable Objects, Queues, Workflows, Workers AI, Vectorize, Hyperdrive, cron,
-custom domains, and other account-level capabilities are outside the initial
-contract. Each needs a separate explicit interface before it can be supported.
+repository-selected custom domains, and other account-level capabilities are
+outside the initial contract. Each needs a separate explicit interface before it
+can be supported. Vibe Kitchen itself assigns the App's public custom domain as
+described below.
 
 ## Runtime interfaces
 
@@ -66,6 +68,61 @@ dynamic code can call `env.ASSETS.fetch(request)`. This is the Workers runtime,
 not a Node.js server; local disk and process-global state are not persistent.
 Deployments must expose `GET /health` with a 2xx response; the smoke check uses
 that endpoint rather than assuming an asset root exists.
+
+### Deployment URL
+
+Every deployment uses platform-owned routing:
+
+- `workers_dev` and `preview_urls` are both `false`;
+- the only route is the exact custom domain `<worker-name>.vibe.kitchen`;
+- the returned URL is derived as `https://<worker-name>.vibe.kitchen`, never
+  scraped from Wrangler output.
+
+Cloudflare creates the exact hostname's DNS record and certificate; no wildcard
+DNS record or Workers for Platforms subscription is required. A successful
+redeploy also disables the Worker's previous `workers.dev` and preview routes.
+
+This low-cost routing is for the current shared-account rollout. The Kitchen
+deploy credential must be allowed to administer the App Worker and attach custom
+domains in the `vibe.kitchen` zone, including the required DNS/certificate
+changes. Cross-account Kitchen routing is not supported by this implementation.
+If domain attachment fails, deployment fails rather than falling back to
+`workers.dev`.
+
+Regular Workers currently allow **100 custom domains per zone**, shared with the
+control plane and any other hostnames in `vibe.kitchen`. This is suitable for a
+personal/small-fleet installation, not unlimited-scale multi-tenancy.
+
+### Automatic authentication
+
+Before storage or Worker deployment, Vibe Kitchen creates or updates a
+Cloudflare Access Application for the exact App hostname. Its default allow-list
+contains every Kitchen member and organisation owner, plus any additional email
+or email-domain rules configured on the App. Removing the last additional rule
+returns to that automatic policy; it does **not** make the App public. If no
+users are authorised, the policy explicitly denies everyone.
+
+Better Auth is the OIDC identity provider; there is no separate App password
+system. An Executive Chef uses `/executive` to register the OAuth client and its
+Cloudflare identity provider. Users sign in with the existing Vibe Kitchen magic
+link and approve the OAuth consent screen. Tokens use RS256 and authorization
+codes use PKCE. App Access applications are restricted to the stored Better Auth
+provider with `allowed_idps`.
+
+The OAuth client secret is hashed by Better Auth and sent only server-side to
+Cloudflare during setup; it never enters browser state or logs. D1 stores only
+the non-secret client/provider IDs in `platform_oidc_config`. Membership and
+custom rules are refreshed on each deploy and when an access rule changes. When
+a Worker ID is known, its Worker destination is protected too, including any
+older `workers.dev` route during migration.
+
+The exact `/health` path is a public Access destination override so deployment
+smoke checks can run without a user session; keep its response non-sensitive.
+All other App paths require Access authentication by default. Missing setup
+aborts deployment with `OIDC_NOT_CONFIGURED`; other Access failures use
+`ACCESS_CONFIGURATION_FAILED`. There is no public fallback. App deployment needs
+**Access: Apps and Policies Write**, while the Executive Chef's one-time provider
+setup also needs **Access: Identity Providers Write**.
 
 ### Persistent storage
 
@@ -132,8 +189,9 @@ The caller needs a valid Better Auth session, App membership, a linked GitHub
 repository, and Kitchen deploy credentials. The server downloads that exact
 commit, validates it before creating storage or compute, and returns `revision`,
 `success`, `deployed`, `url`, `healthStatus`, and a redacted `log`. The smoke
-check requires a 2xx response from `/health` and retries for approximately one
-minute to allow Workers routing to propagate.
+check requires a 2xx response from the public `/health` Access override on the
+Vibe Kitchen App URL and retries for approximately one minute to allow
+custom-domain routing and certificate provisioning to propagate.
 
 `success: false` with `deployed: true` is a **partial deployment**: Wrangler
 accepted the Worker, but a later secret, cleanup, smoke-check, or metadata step
@@ -156,10 +214,11 @@ arbitrary local workspace. The intended sequence is:
 
 1. Authenticate the user and authorise the App and repository.
 2. Resolve and validate the requested commit and portable project files.
-3. Apply pending D1 migrations to the App-owned database.
-4. Generate platform-owned deployment configuration.
-5. Deploy that exact source revision and record `deployed_commit` after success.
-6. Perform an HTTP health check and report the revision and URL.
+3. Create or update automatic Cloudflare Access authentication.
+4. Apply pending D1 migrations to the App-owned database.
+5. Generate platform-owned deployment configuration.
+6. Deploy that exact source revision and record `deployed_commit` after success.
+7. Perform an HTTP health check and report the revision and URL.
 
 A Git push alone does not deploy. An authenticated manual trigger is the first
 interface; a signature-verified GitHub webhook can be added later. Git pull is
