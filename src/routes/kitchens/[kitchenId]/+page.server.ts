@@ -1,4 +1,4 @@
-import { error, fail, redirect } from '@sveltejs/kit';
+import { error, fail, isHttpError, redirect } from '@sveltejs/kit';
 import type { Actions, PageServerLoad } from './$types';
 import {
 	createApp,
@@ -12,6 +12,7 @@ import {
 } from '$lib/server/control-plane';
 import { getSandboxProvider, reconcileSandboxStates } from '$lib/server/opencode/sandbox';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
+import { listKitchenSecretMetadata, saveKitchenSecret } from '$lib/server/secrets';
 import { SKILL_CATALOG } from '$lib/server/skills';
 
 const MAX_GUIDANCE_LENGTH = 12_000;
@@ -59,19 +60,40 @@ export const load: PageServerLoad = async ({ params, locals, platform, url }) =>
 	const kitchen = await getKitchenAccess(database, locals.user.id, params.kitchenId);
 	if (!kitchen) throw error(404, 'Kitchen not found, or you do not have access to it.');
 
-	const [apps, members, skillIds] = await Promise.all([
+	const [apps, members, skillIds, kitchenSecrets] = await Promise.all([
 		listApps(database, locals.user.id, kitchen.id),
 		listKitchenMembers(database, kitchen.id),
-		getKitchenSkillIds(database, kitchen.id)
+		getKitchenSkillIds(database, kitchen.id),
+		kitchen.role === 'head_chef' ? listKitchenSecretMetadata(database, kitchen.id) : []
 	]);
 	await reconcileSandboxStates(apps, platform);
 
 	// Only what the settings UI needs — never send the full SKILL.md content to the client.
 	const skillCatalog = SKILL_CATALOG.map(({ id, name, summary }) => ({ id, name, summary }));
-	return { kitchen, apps, members, user: locals.user, skillCatalog, skillIds };
+	return { kitchen, apps, members, user: locals.user, skillCatalog, skillIds, kitchenSecrets };
 };
 
 export const actions: Actions = {
+	saveSecret: async ({ request, locals, platform, params }) => {
+		if (!locals.user) return fail(401, { message: 'Sign in first.' });
+		const fields = await request.formData();
+		try {
+			await saveKitchenSecret(
+				db(platform),
+				locals.user.id,
+				params.kitchenId,
+				String(fields.get('name') ?? '').trim(),
+				String(fields.get('value') ?? ''),
+				platform?.env.SECRET_ENCRYPTION_KEY,
+				fields.has('agentVisible')
+			);
+		} catch (cause) {
+			if (isHttpError(cause)) return fail(cause.status, { message: cause.body.message });
+			return fail(500, { message: 'Could not save the Kitchen secret.' });
+		}
+		return { secretSaved: true };
+	},
+
 	createApp: async ({ request, locals, platform, params }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
 		const form = await request.formData();

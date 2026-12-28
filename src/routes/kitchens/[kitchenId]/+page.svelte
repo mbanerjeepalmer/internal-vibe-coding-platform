@@ -102,6 +102,38 @@
 		</section>
 
 		{#if data.kitchen.role === 'head_chef'}
+			<section id="secrets" class="space-y-3">
+				<h2 class="text-sm font-semibold text-stone-900">Kitchen secrets</h2>
+				{#if form?.secretSaved}
+					<p role="status" class="text-sm text-green-700">Kitchen secret saved.</p>
+				{/if}
+				<ul class="space-y-1 text-sm text-stone-700">
+					{#each data.kitchenSecrets as secret (secret.id)}
+						<li>{secret.name}{secret.agentVisible ? '' : ' (coding agent access off)'}</li>
+					{:else}
+						<li>No Kitchen secrets yet.</li>
+					{/each}
+				</ul>
+				<form method="POST" action="?/saveSecret" use:enhance class="space-y-3 rounded-lg border border-stone-200 bg-white p-4">
+					<p class="text-sm text-stone-600">Save an existing name to replace its value.</p>
+					<label class="block text-sm font-medium text-stone-900">
+						Name
+						<input name="name" required placeholder="CLOUDFLARE_API_TOKEN" class="mt-1 block w-full rounded border border-stone-300 px-2 py-1.5" />
+					</label>
+					<label class="block text-sm font-medium text-stone-900">
+						Value
+						<input name="value" type="password" autocomplete="off" required class="mt-1 block w-full rounded border border-stone-300 px-2 py-1.5" />
+					</label>
+					<label class="flex items-center gap-2 text-sm text-stone-700">
+						<input type="checkbox" name="agentVisible" />
+						Give the coding agent access to this secret
+					</label>
+					<button class="rounded bg-amber-700 px-3 py-1.5 text-sm font-medium text-white">Save Kitchen secret</button>
+				</form>
+			</section>
+		{/if}
+
+		{#if data.kitchen.role === 'head_chef'}
 			<section class="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
 				<h2 class="text-base font-semibold text-stone-900">Kitchen profile</h2>
 				<p class="mt-1 text-sm text-stone-600">Rename this Kitchen or give it a short description.</p>
