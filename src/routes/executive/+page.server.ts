@@ -10,6 +10,7 @@ import {
 	revokeExecutiveChef
 } from '$lib/server/executive';
 import { getSandboxProvider } from '$lib/server/opencode/sandbox';
+import { SANDBOX_DISABLED_MESSAGE } from '$lib/server/authz';
 
 const RESULT_TRUNCATE = 4000;
 
@@ -88,6 +89,12 @@ export const actions: Actions = {
 		let resultText: string;
 		try {
 			if (!command.trim()) throw new Error('Enter a command.');
+			const app = await db
+				.prepare('SELECT sandbox_enabled AS sandboxEnabled FROM apps WHERE id = ?')
+				.bind(appId)
+				.first<{ sandboxEnabled: number }>();
+			if (!app) throw new Error('App not found.');
+			if (app.sandboxEnabled !== 1) throw new Error(SANDBOX_DISABLED_MESSAGE);
 			const { exitCode, output } = await getSandboxProvider(event.platform).executeShellCommand(appId, command);
 			resultText = `exit ${exitCode}\n${output}`;
 			if (exitCode !== 0) status = 'error';

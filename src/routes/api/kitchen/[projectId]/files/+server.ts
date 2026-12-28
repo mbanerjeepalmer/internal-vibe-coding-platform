@@ -1,12 +1,12 @@
 import { error, json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
-import { requireAppAccess } from '$lib/server/authz';
+import { requireSandboxAccess } from '$lib/server/authz';
 import { getSandboxProvider, safeRelativePath } from '$lib/server/opencode/sandbox';
 import { resolveSandboxStartOptions } from '$lib/server/sandbox-context';
 
 // Any Chef in the Kitchen (not just the Head Chef) can browse and upload —
-// `requireAppAccess` only checks App membership, matching the other
-// any-member routes (e.g. secrets' GET).
+// `requireSandboxAccess` checks App membership and the App's workspace
+// switch, matching the other any-member sandbox routes.
 
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_FILES_PER_UPLOAD = 20;
@@ -24,7 +24,7 @@ function parsePath(raw: string | null | undefined) {
 // the same SandboxStartOptions as /models, /session and /prompt — otherwise
 // a previously saved source snapshot could silently never get restored.
 export const GET: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	const path = parsePath(event.url.searchParams.get('path'));
 	const options = await resolveSandboxStartOptions(db, app, event.platform, undefined, {
 		userId: user.id,
@@ -35,7 +35,7 @@ export const GET: RequestHandler = async (event) => {
 };
 
 export const POST: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	const formData = await event.request.formData();
 	const dir = parsePath(typeof formData.get('path') === 'string' ? (formData.get('path') as string) : '');
 

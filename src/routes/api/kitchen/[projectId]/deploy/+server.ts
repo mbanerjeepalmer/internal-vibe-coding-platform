@@ -1,7 +1,7 @@
 import { json } from '@sveltejs/kit';
 import type { RequestHandler } from './$types';
 import { getSandboxProvider, workerNameForApp } from '$lib/server/opencode/sandbox';
-import { requireAppAccess } from '$lib/server/authz';
+import { requireSandboxAccess } from '$lib/server/authz';
 import { getAppStorage, getOrCreateAppStorage } from '$lib/server/app-storage';
 import { effectiveAppSecrets } from '$lib/server/secrets';
 import { getDeployCredentials } from '$lib/server/deploy-credentials';
@@ -16,7 +16,7 @@ import { GitSourceError } from '$lib/server/git/model';
 import type { AuthEnv } from '$lib/server/auth';
 
 export const POST: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	try {
 		const creds = await getDeployCredentials(db, app.kitchenId, event.platform);
 		if (!creds) {
@@ -102,7 +102,7 @@ export const POST: RequestHandler = async (event) => {
 };
 
 export const DELETE: RequestHandler = async (event) => {
-	const { db, user, app } = await requireAppAccess(event);
+	const { db, user, app } = await requireSandboxAccess(event);
 	const creds = await getDeployCredentials(db, app.kitchenId, event.platform);
 	if (!creds) {
 		return json(

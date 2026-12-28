@@ -1450,14 +1450,18 @@ export function getSandboxProvider(platform?: App.Platform): SandboxProvider {
 	return provider;
 }
 
-export async function reconcileSandboxStates<T extends { id: string; sandboxState: string }>(
-	apps: T[],
-	platform?: App.Platform
-): Promise<T[]> {
+export async function reconcileSandboxStates<
+	T extends { id: string; sandboxState: string; sandboxEnabled?: boolean | number }
+>(apps: T[], platform?: App.Platform): Promise<T[]> {
+	const running = apps.filter(
+		(app) => app.sandboxState === 'running' && app.sandboxEnabled !== false && app.sandboxEnabled !== 0
+	);
+	// A dashboard full of deployment-only Apps must not require a configured
+	// sandbox provider just to render their status.
+	if (!running.length) return apps;
 	const sandboxProvider = getSandboxProvider(platform);
 	await Promise.all(
-		apps.map(async (app) => {
-			if (app.sandboxState !== 'running') return;
+		running.map(async (app) => {
 			const awake = await sandboxProvider.isSandboxAwake(app.id).catch(() => true);
 			if (!awake) (app as T & { sandboxState: string }).sandboxState = 'sleeping';
 		})
