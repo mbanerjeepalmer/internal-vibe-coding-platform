@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { getPlatformOidcConfig, requirePlatformOidcConfig, setupPlatformOidc } from '../../src/lib/server/oauth-setup.ts';
+import { detectCallbackUrl, getPlatformOidcConfig, requirePlatformOidcConfig, setupPlatformOidc } from '../../src/lib/server/oauth-setup.ts';
 import { DeploymentError } from '../../src/lib/server/deployment-errors.ts';
 
 const configRow = {
@@ -42,6 +42,20 @@ test('OIDC config lookup is idempotent and missing setup fails closed', async ()
   });
   assert.equal(result.created, false);
   assert.deepEqual(result.config, configRow);
+});
+
+test('team callback discovery uses the Access organization domain', async () => {
+  const callback = await detectCallbackUrl('https://api.example.com', 'account-1', 'token', async (input, init) => {
+    assert.equal(String(input), 'https://api.example.com/accounts/account-1/access/organizations');
+    assert.equal(init?.headers?.Authorization, 'Bearer token');
+    return new Response(JSON.stringify({ success: true, result: { auth_domain: 'team.cloudflareaccess.com' } }));
+  });
+  assert.equal(callback, 'https://team.cloudflareaccess.com/cdn-cgi/access/callback');
+
+  await assert.rejects(
+    () => detectCallbackUrl('https://api.example.com', 'account-1', 'token', async () => new Response('{}', { status: 403 })),
+    (error) => error instanceof DeploymentError && error.code === 'OIDC_TEAM_DOMAIN_REQUIRED'
+  );
 });
 
 test('OIDC setup validates callback and credentials before registering a client', async () => {
