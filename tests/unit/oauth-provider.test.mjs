@@ -28,6 +28,20 @@ test('OAuth provider uses RS256 and restricts client and resource administration
   assert.equal(provider.options.consentPage, '/consent');
   assert.equal(provider.options.requireOpenId, true);
   assert.deepEqual(provider.options.scopes, ['openid', 'profile', 'email']);
+  assert.deepEqual(
+    await provider.options.customIdTokenClaims({
+      user: { id: 'user-1', name: 'Test User', email: 'user@example.com', emailVerified: true },
+      scopes: ['openid', 'profile', 'email']
+    }),
+    { name: 'Test User', email: 'user@example.com', email_verified: true }
+  );
+  assert.deepEqual(
+    await provider.options.customIdTokenClaims({
+      user: { id: 'user-1', name: 'Test User', email: 'user@example.com', emailVerified: true },
+      scopes: ['openid']
+    }),
+    {}
+  );
 
   assert.equal(await provider.options.clientPrivileges({ user: { id: 'admin-1' } }), true);
   assert.equal(await provider.options.clientPrivileges({ user: { id: 'user-1' } }), false);

@@ -22,6 +22,14 @@ export function oauthProviderPlugins(db?: D1Database) {
 			consentPage: '/consent',
 			requireOpenId: true,
 			scopes: ['openid', 'profile', 'email'],
+			// Cloudflare Access reads identity claims from the ID token. Better
+			// Auth otherwise limits profile/email claims to UserInfo in this flow.
+			customIdTokenClaims: ({ user, scopes }) => ({
+				...(scopes.includes('profile') ? { name: user.name } : {}),
+				...(scopes.includes('email')
+					? { email: user.email, email_verified: Boolean(user.emailVerified) }
+					: {})
+			}),
 			// The plugin otherwise permits every signed-in user to register clients
 			// and resources. Client administration is platform-owner only.
 			clientPrivileges: ({ user }) => (user ? isExecutiveChef(db, user.id) : false),
