@@ -68,6 +68,7 @@ export async function runRouteDeployment(input: {
 	db: D1Database;
 	platform: App.Platform;
 	user: { id: string };
+	gitHubUserId?: string;
 	app: { id: string; kitchenId: string };
 	repository: AppRepository;
 	credentials: DeploymentCredentials;
@@ -99,6 +100,7 @@ export async function runRouteDeployment(input: {
 			db: input.db,
 			platform: input.platform,
 			user: input.user,
+			gitHubUserId: input.gitHubUserId,
 			app: input.app,
 			credentials: input.credentials,
 			requestOrigin: input.requestOrigin,

@@ -15,6 +15,10 @@ Vibe Kitchen has a trusted, App-scoped interface for agents running on a develop
 
 Credential issuance/revocation and their audit events are written atomically. Deployment records never contain plaintext machine tokens, source archives, Cloudflare deploy credentials, or runtime secret values.
 
+## Executive Chef deploys
+
+An Executive Chef can deploy an exact commit from `/executive` without switching to the App member's account. The server requires an audit comment, uses the platform Cloudflare credential and the repository owner's existing GitHub authorization, and records the action in `admin_actions`. This is an instance-admin override, not a change to the normal App-membership checks. It uses the same deployment lease, contract validation, migrations, Access setup, health check, and deployment history as browser/machine deployments.
+
 ## Install and store a token
 
 Node.js 24 or newer is required.

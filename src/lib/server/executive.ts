@@ -1,6 +1,6 @@
 import { error } from '@sveltejs/kit';
 
-export type AdminActionKind = 'sql' | 'bash';
+export type AdminActionKind = 'sql' | 'bash' | 'deploy';
 export type AdminActionStatus = 'ok' | 'error';
 
 export interface AdminAction {
