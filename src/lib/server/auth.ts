@@ -3,6 +3,7 @@ import { magicLink } from 'better-auth/plugins';
 import { Resend } from 'resend';
 import { extractEmailAddress, formatSender, renderEmailHtml } from './email-branding.ts';
 import { oauthProviderPlugins } from './oauth-provider.ts';
+import { trustedAuthOrigins } from './auth-origins.ts';
 
 /** Cloudflare secrets required by the authentication service. */
 export type AuthEnv = Pick<Env, 'DB'> & {
@@ -42,6 +43,7 @@ export function createAuth(env: AuthEnv, requestOrigin: string) {
 		baseURL: env.BETTER_AUTH_URL ?? requestOrigin,
 		disabledPaths: ['/token'],
 		session: { storeSessionInDatabase: true },
+		trustedOrigins: () => trustedAuthOrigins(env.DB, requestOrigin),
 		account: {
 			encryptOAuthTokens: true,
 			accountLinking: {
