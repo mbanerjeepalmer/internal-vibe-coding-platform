@@ -11,6 +11,37 @@
 	let oidcBusy = $state(false);
 	let oidcMessage = $state('');
 	let oidcError = $state('');
+	let deployAppId = $state('');
+	let deployCommit = $state('');
+	let deployComment = $state('');
+	let deployIdempotencyKey = $state('');
+	let deployBusy = $state(false);
+	let deployResult = $state<{ status?: string; url?: string; log?: string } | null>(null);
+	let deployError = $state('');
+
+	async function deployApp() {
+		deployBusy = true;
+		deployResult = null;
+		deployError = '';
+		try {
+			const response = await fetch(`/executive/apps/${encodeURIComponent(deployAppId)}/deploy`, {
+				method: 'POST',
+				headers: { 'Content-Type': 'application/json' },
+				body: JSON.stringify({
+					commit: deployCommit,
+					comment: deployComment,
+					...(deployIdempotencyKey ? { idempotencyKey: deployIdempotencyKey } : {})
+				})
+			});
+			const result = (await response.json()) as { error?: string; status?: string; url?: string; log?: string };
+			if (!response.ok) throw new Error(result.error ?? 'Deployment failed.');
+			deployResult = result;
+		} catch (error) {
+			deployError = error instanceof Error ? error.message : String(error);
+		} finally {
+			deployBusy = false;
+		}
+	}
 
 	async function setupOidc() {
 		oidcBusy = true;
@@ -75,6 +106,33 @@
 			</form>
 			{#if oidcMessage}<p class="mt-3 text-sm break-all text-green-700">{oidcMessage}</p>{/if}
 			{#if oidcError}<p class="mt-3 text-sm text-red-700">{oidcError}</p>{/if}
+		</section>
+
+		<section class="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">
+			<h2 class="text-base font-semibold text-stone-900">Deploy an App commit</h2>
+			<p class="mt-1 text-sm text-stone-600">
+				Uses the platform credential and the repository’s existing GitHub authorization. A comment is required and every attempt is audited.
+			</p>
+			<form
+				class="mt-4 space-y-2"
+				onsubmit={(event) => { event.preventDefault(); void deployApp(); }}
+			>
+				<input required bind:value={deployAppId} placeholder="App ID" class="w-full rounded-md border border-stone-300 px-3 py-1.5 font-mono text-sm" />
+				<input required bind:value={deployCommit} placeholder="Full 40-character commit SHA" class="w-full rounded-md border border-stone-300 px-3 py-1.5 font-mono text-sm" />
+				<input required bind:value={deployComment} placeholder="Why are you deploying this commit?" class="w-full rounded-md border border-stone-300 px-3 py-1.5 text-sm" />
+				<input bind:value={deployIdempotencyKey} placeholder="Optional idempotency key for a retry" class="w-full rounded-md border border-stone-300 px-3 py-1.5 font-mono text-sm" />
+				<button disabled={deployBusy} class="rounded-md bg-amber-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-amber-700 disabled:opacity-50">
+					{deployBusy ? 'Deploying…' : 'Deploy exact commit'}
+				</button>
+			</form>
+			{#if deployResult}
+				<div class="mt-3 rounded-md bg-stone-50 p-3 text-xs">
+					<p class="font-medium">Status: {deployResult.status}</p>
+					{#if deployResult.url}<a href={deployResult.url} class="text-amber-700 underline break-all">{deployResult.url}</a>{/if}
+					{#if deployResult.log}<pre class="mt-2 max-h-48 overflow-auto whitespace-pre-wrap">{deployResult.log}</pre>{/if}
+				</div>
+			{/if}
+			{#if deployError}<p class="mt-3 text-sm text-red-700">{deployError}</p>{/if}
 		</section>
 
 		<section class="rounded-lg border border-stone-200 bg-white p-5 shadow-sm">

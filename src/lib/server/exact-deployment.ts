@@ -17,6 +17,8 @@ export type ExactDeploymentContext = {
 	db: D1Database;
 	platform: App.Platform;
 	user: { id: string };
+	/** Repository owner's GitHub authorization, when different from the caller. */
+	gitHubUserId?: string;
 	app: { id: string; kitchenId: string };
 	credentials: DeploymentCredentials;
 	requestOrigin: string;
@@ -111,7 +113,7 @@ export async function deployExactCommit(
 		const { client } = await gitHubClientForUser(
 			context.db,
 			context.platform.env as AuthEnv,
-			context.user.id,
+			context.gitHubUserId ?? context.user.id,
 			context.requestOrigin
 		);
 		context.stage = 'githubClone';
