@@ -13,6 +13,7 @@ function database() {
     CREATE TABLE kitchens (id TEXT PRIMARY KEY, organisation_id TEXT NOT NULL);
     CREATE TABLE organisation_memberships (organisation_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL);
     CREATE TABLE kitchen_memberships (kitchen_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL);
+    CREATE TABLE platform_admins (user_id TEXT PRIMARY KEY, granted_by TEXT, created_at TEXT NOT NULL);
     CREATE TABLE apps (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
@@ -36,7 +37,8 @@ function database() {
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
-    INSERT INTO "user" VALUES ('owner', 'Owner@Example.com'), ('member', 'member@example.com');
+    INSERT INTO "user" VALUES ('owner', 'Owner@Example.com'), ('member', 'member@example.com'), ('admin', 'admin@example.com');
+    INSERT INTO platform_admins VALUES ('admin', 'admin', '2026-01-01');
     INSERT INTO kitchens VALUES ('kitchen-1', 'org-1');
     INSERT INTO organisation_memberships VALUES ('org-1', 'owner', 'owner');
     INSERT INTO kitchen_memberships VALUES ('kitchen-1', 'member', 'chef');
@@ -78,7 +80,7 @@ function jsonResponse(result, status = 200) {
   }), { status, headers: { 'content-type': 'application/json' } });
 }
 
-test('automatic Access policy includes members, owners, and custom rules and converges on later deploys', async () => {
+test('automatic Access policy includes Kitchen members, owners, Executive Chefs, and custom rules', async () => {
   const { sqlite, d1 } = database();
   const calls = [];
   let current = null;
@@ -108,6 +110,7 @@ test('automatic Access policy includes members, owners, and custom rules and con
     assert.equal(created.destinations[1].worker_id, 'worker-tag');
     assert.equal(created.policies[0].decision, 'allow');
     assert.deepEqual(created.policies[0].include, [
+      { email: { email: 'admin@example.com' } },
       { email: { email: 'member@example.com' } },
       { email: { email: 'owner@example.com' } },
       { email_domain: { domain: 'example.com' } }
@@ -122,6 +125,7 @@ test('automatic Access policy includes members, owners, and custom rules and con
     assert.equal(calls[2].method, 'PUT');
     const updated = calls[2].body;
     assert.deepEqual(updated.policies[0].include, [
+      { email: { email: 'admin@example.com' } },
       { email: { email: 'owner@example.com' } },
       { email_domain: { domain: 'example.com' } }
     ]);

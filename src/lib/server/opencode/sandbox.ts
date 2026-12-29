@@ -403,8 +403,9 @@ means:
 - **The live URL is \`https://<worker-name>.vibe.kitchen\`.** The platform
   derives it from the App-owned Worker name; it does not use a random
   \`*.workers.dev\` address or scrape Wrangler's output.
-- **Deployed Apps use Cloudflare Access by default.** Kitchen members and
-  organisation owners sign in through Vibe Kitchen's Better Auth OIDC provider;
+- **Deployed Apps use Cloudflare Access by default.** Kitchen members,
+  organisation owners, and Executive Chefs sign in through Vibe Kitchen's Better
+  Auth OIDC provider;
   \`/health\` alone stays public for deployment checks, so keep it
   non-sensitive. Do not bypass Access or put credentials in URLs. An Access
   prompt on the live URL is expected, not an application bug.

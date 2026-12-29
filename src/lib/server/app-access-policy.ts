@@ -36,7 +36,7 @@ export async function appAccessRow(db: D1Database, appId: string) {
 		}>();
 }
 
-/** Kitchen members and organisation owners mirror getAppAccess automatically. */
+/** Kitchen members and organisation owners mirror getAppAccess; Executive Chefs are instance-wide. */
 async function automaticAccessRules(db: D1Database, kitchenId: string): Promise<AccessRuleInput[]> {
 	const result = await db
 		.prepare(
@@ -46,6 +46,9 @@ async function automaticAccessRules(db: D1Database, kitchenId: string): Promise<
 			 SELECT u.email AS email FROM kitchens k
 			 JOIN organisation_memberships om ON om.organisation_id = k.organisation_id AND om.role = 'owner'
 			 JOIN "user" u ON u.id = om.user_id WHERE k.id = ?
+			 UNION
+			 SELECT u.email AS email FROM platform_admins pa
+			 JOIN "user" u ON u.id = pa.user_id
 			 ORDER BY email`
 		)
 		.bind(kitchenId, kitchenId)
