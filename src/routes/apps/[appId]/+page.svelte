@@ -788,7 +788,7 @@
 					class="w-full rounded-md border border-slate-200 bg-white px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50"
 				>
 					🔒 App access
-					<span class="mt-0.5 block font-normal text-slate-500">Automatic Access policies for Kitchen members and organisation owners</span>
+					<span class="mt-0.5 block font-normal text-slate-500">Automatic Access policies for Kitchen members, organisation owners, and Executive Chefs</span>
 				</button>
 				{#if accessRules}
 					<div class="space-y-2 rounded-md border border-slate-200 bg-white p-2 text-[11px] text-slate-600">
@@ -797,8 +797,8 @@
 						{:else}
 							<p>
 								{accessRules.length
-									? 'These additional people can use the app. Kitchen members and organisation owners always have access.'
-									: 'Kitchen members and organisation owners can use this app after Vibe Kitchen sign-in. Add rules below to allow other people.'}
+									? 'These additional people can use the app. Kitchen members, organisation owners, and Executive Chefs always have access.'
+									: 'Kitchen members, organisation owners, and Executive Chefs can use this app after Vibe Kitchen sign-in. Add rules below to allow other people.'}
 							</p>
 							<div class="space-y-1">
 								{#each accessRules as rule (rule.id)}

@@ -21,7 +21,7 @@ Custom builds, routes, triggers, account IDs, environment overrides, R2, Durable
 
 Vibe Kitchen disables `workers.dev` and preview URLs and attaches the exact `<worker-name>.vibe.kitchen` custom domain. The platform derives and returns `https://<worker-name>.vibe.kitchen`; repository configuration cannot select a different public target.
 
-Cloudflare Access protects the App by default for Kitchen members and organisation owners, using Vibe Kitchen's Better Auth OIDC provider. `/health` is the only public path override, used by deployment smoke checks, so keep it non-sensitive. Do not add authentication bypasses or put credentials in URLs.
+Cloudflare Access protects the App by default for Kitchen members, organisation owners, and Executive Chefs, using Vibe Kitchen's Better Auth OIDC provider. `/health` is the only public path override, used by deployment smoke checks, so keep it non-sensitive. Do not add authentication bypasses or put credentials in URLs.
 
 ## Dependencies and scripts
 
