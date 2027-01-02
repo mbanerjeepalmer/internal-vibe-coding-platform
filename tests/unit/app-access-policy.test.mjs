@@ -19,7 +19,8 @@ function database() {
       name TEXT NOT NULL,
       kitchen_id TEXT NOT NULL,
       cf_worker_id TEXT,
-      cf_access_app_id TEXT
+      cf_access_app_id TEXT,
+      subdomain TEXT
     );
     CREATE TABLE app_access_rules (
       id TEXT PRIMARY KEY,
@@ -42,7 +43,7 @@ function database() {
     INSERT INTO kitchens VALUES ('kitchen-1', 'org-1');
     INSERT INTO organisation_memberships VALUES ('org-1', 'owner', 'owner');
     INSERT INTO kitchen_memberships VALUES ('kitchen-1', 'member', 'chef');
-    INSERT INTO apps VALUES ('app-1', 'Demo', 'kitchen-1', 'worker-tag', NULL);
+    INSERT INTO apps VALUES ('app-1', 'Demo', 'kitchen-1', 'worker-tag', NULL, NULL);
     INSERT INTO platform_oidc_config VALUES
       (1, 'client-1', 'idp-better-auth', 'https://team.cloudflareaccess.com/cdn-cgi/access/callback', '2026-01-01', '2026-01-01');
     INSERT INTO app_access_rules VALUES

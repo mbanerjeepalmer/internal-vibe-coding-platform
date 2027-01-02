@@ -623,6 +623,13 @@
 				{/if}
 				{#if secretsError}<p class="text-[11px] text-red-600">{secretsError}</p>{/if}
 				{#if data.app.role === 'head_chef'}
+					<form method="POST" action="?/setSubdomain" class="space-y-1 rounded-md border border-slate-200 bg-white p-2 text-[11px]">
+						<label class="block font-medium text-slate-700">App subdomain
+							<div class="flex items-center gap-1"><input name="subdomain" required maxlength="63" value={data.app.subdomain ?? ''} placeholder="romanian-reader" class="min-w-0 flex-1 rounded border border-slate-200 px-2 py-1" /><span class="text-slate-500">.vibe.kitchen</span></div>
+						</label>
+						<p class="text-slate-500">Save, then deploy this App to claim the hostname.</p>
+						<button class="rounded bg-slate-800 px-2 py-1 text-white">Save subdomain</button>
+					</form>
 					<button
 						type="button"
 						onclick={loadStorage}

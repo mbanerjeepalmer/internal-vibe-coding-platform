@@ -25,14 +25,15 @@ function database() {
       sandbox_enabled INTEGER NOT NULL,
       opencode_session_id TEXT,
       source_saved_at TEXT,
-      cf_worker_id TEXT
+      cf_worker_id TEXT,
+      subdomain TEXT
     );
     CREATE TABLE kitchen_memberships (kitchen_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL);
     CREATE TABLE organisation_memberships (organisation_id TEXT NOT NULL, user_id TEXT NOT NULL, role TEXT NOT NULL);
     CREATE TABLE platform_admins (user_id TEXT PRIMARY KEY);
     INSERT INTO kitchens VALUES ('kitchen-1', 'Kitchen', 'org-1', '', NULL, NULL);
     INSERT INTO apps VALUES (
-      'app-1', 'Language tutor', 'kitchen-1', 'apps/language', NULL, NULL, 'ready', 1, NULL, NULL, NULL
+      'app-1', 'Language tutor', 'kitchen-1', 'apps/language', NULL, NULL, 'ready', 1, NULL, NULL, NULL, NULL
     );
     INSERT INTO platform_admins VALUES ('admin-1');
     INSERT INTO kitchen_memberships VALUES ('kitchen-1', 'member-1', 'chef');

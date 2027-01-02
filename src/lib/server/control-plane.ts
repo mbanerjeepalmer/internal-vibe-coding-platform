@@ -1,6 +1,7 @@
 import { reconcileSandboxStates } from './opencode/sandbox';
 import { SKILL_CATALOG } from './skills';
 import { getAppAccess } from './app-access-control.ts';
+import { normalizeAppSubdomain } from './worker-naming.ts';
 
 export type UserIdentity = { id: string; name: string; email: string };
 export type KitchenRole = 'head_chef' | 'chef';
@@ -545,6 +546,22 @@ export async function markSourceSaved(db: D1Database, appId: string) {
 		)
 		.bind(timestamp, appId, appId)
 		.run();
+}
+
+export async function setAppSubdomain(db: D1Database, actor: UserIdentity, appId: string, value: string) {
+	const app = await getAppAccess(db, actor.id, appId);
+	if (!app) throw new Error('You do not have access to this app.');
+	if (app.role !== 'head_chef') throw new Error('Only the Head Chef can change this App\'s subdomain.');
+	const subdomain = normalizeAppSubdomain(value);
+	try {
+		await db.prepare('UPDATE apps SET subdomain = ?, updated_at = ? WHERE id = ?').bind(subdomain, now(), appId).run();
+	} catch (error) {
+		if (String(error).includes('UNIQUE')) throw new Error('That subdomain is already in use.');
+		throw error;
+	}
+	const kitchen = await getKitchenAccess(db, actor.id, app.kitchenId);
+	if (kitchen) await recordActivity(db, kitchen.organisationId, actor.id, 'app', appId, 'subdomain_changed');
+	return subdomain;
 }
 
 export async function renameApp(db: D1Database, actor: UserIdentity, appId: string, name: string) {

@@ -78,7 +78,7 @@ async function post(event: Event, { db, user, app }: Access) {
 
 		await ensureAppAccessApplication(db, app.id, creds);
 		const storage = await getOrCreateAppStorage(db, app.id, creds);
-		const result = await provider.deployProject(app.id, creds, storage, secrets);
+		const result = await provider.deployProject(app.id, creds, storage, secrets, workerNameForApp(app.id, app.subdomain));
 		if (result.success) {
 			try {
 				const existing = await db
@@ -86,7 +86,7 @@ async function post(event: Event, { db, user, app }: Access) {
 					.bind(app.id)
 					.first<{ cfWorkerId: string | null }>();
 				if (!existing?.cfWorkerId) {
-					const workerId = await getWorkerScriptId(creds, workerNameForApp(app.id));
+					const workerId = await getWorkerScriptId(creds, workerNameForApp(app.id, app.subdomain));
 					if (workerId) await db.prepare('UPDATE apps SET cf_worker_id = ? WHERE id = ?').bind(workerId, app.id).run();
 				}
 			} catch {

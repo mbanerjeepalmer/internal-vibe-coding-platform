@@ -69,7 +69,7 @@ export async function runRouteDeployment(input: {
 	platform: App.Platform;
 	user: { id: string };
 	gitHubUserId?: string;
-	app: { id: string; kitchenId: string };
+	app: { id: string; kitchenId: string; subdomain: string | null };
 	repository: AppRepository;
 	credentials: DeploymentCredentials;
 	requestOrigin: string;

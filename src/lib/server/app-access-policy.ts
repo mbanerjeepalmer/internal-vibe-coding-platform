@@ -24,7 +24,7 @@ export async function listAccessRules(db: D1Database, appId: string): Promise<Ac
 export async function appAccessRow(db: D1Database, appId: string) {
 	return db
 		.prepare(
-			`SELECT name, kitchen_id AS kitchenId, cf_worker_id AS cfWorkerId, cf_access_app_id AS cfAccessAppId
+			`SELECT name, kitchen_id AS kitchenId, cf_worker_id AS cfWorkerId, cf_access_app_id AS cfAccessAppId, subdomain
 			 FROM apps WHERE id = ?`
 		)
 		.bind(appId)
@@ -33,6 +33,7 @@ export async function appAccessRow(db: D1Database, appId: string) {
 			kitchenId: string;
 			cfWorkerId: string | null;
 			cfAccessAppId: string | null;
+			subdomain: string | null;
 		}>();
 }
 
@@ -88,7 +89,7 @@ export async function syncAccessPolicy(db: D1Database, appId: string, creds: Clo
 		requirePlatformOidcConfig(db)
 	]);
 	await setAccessPolicy(creds, app.cfAccessAppId, rules, {
-		hostname: appHostnameForWorker(workerNameForApp(appId)),
+		hostname: appHostnameForWorker(workerNameForApp(appId, app.subdomain)),
 		workerId: app.cfWorkerId ?? undefined,
 		identityProviderId: oidc.identityProviderId
 	});
@@ -111,7 +112,7 @@ export async function ensureAppAccessApplication(
 			await syncAccessPolicy(db, appId, creds);
 			return app.cfAccessAppId;
 		}
-		const hostname = appHostnameForWorker(workerNameForApp(appId));
+		const hostname = appHostnameForWorker(workerNameForApp(appId, app.subdomain));
 		const [rules, oidc] = await Promise.all([
 			effectiveAccessRules(db, appId, app.kitchenId),
 			requirePlatformOidcConfig(db)
