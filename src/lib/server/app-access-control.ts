@@ -8,7 +8,7 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 			 a.current_revision AS currentRevision,
 			 a.sandbox_id AS sandboxId, a.sandbox_state AS sandboxState, a.sandbox_enabled AS sandboxEnabled,
 			 a.opencode_session_id AS opencodeSessionId, a.source_saved_at AS sourceSavedAt,
-			 a.cf_worker_id AS cfWorkerId,
+			 a.cf_worker_id AS cfWorkerId, a.subdomain AS subdomain,
 			 k.agent_guidance AS agentGuidance,
 			 k.default_model_id AS defaultModelId, k.default_model_provider_id AS defaultModelProviderId,
 			 CASE WHEN om.role = 'owner' OR pa.user_id IS NOT NULL THEN 'head_chef' ELSE km.role END AS role
@@ -32,6 +32,7 @@ export async function getAppAccess(db: D1Database, userId: string, appId: string
 			opencodeSessionId: string | null;
 			sourceSavedAt: string | null;
 			cfWorkerId: string | null;
+			subdomain: string | null;
 			agentGuidance: string;
 			defaultModelId: string | null;
 			defaultModelProviderId: string | null;

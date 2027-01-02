@@ -19,7 +19,7 @@ export type ExactDeploymentContext = {
 	user: { id: string };
 	/** Repository owner's GitHub authorization, when different from the caller. */
 	gitHubUserId?: string;
-	app: { id: string; kitchenId: string };
+	app: { id: string; kitchenId: string; subdomain: string | null };
 	credentials: DeploymentCredentials;
 	requestOrigin: string;
 	commit: string;
@@ -149,7 +149,7 @@ export async function deployExactCommit(
 		return getOrCreateAppStorage(db, appId, credentials);
 	});
 	const storage = await getStorage(context.db, context.app.id, context.credentials);
-	const workerName = workerNameForApp(context.app.id);
+	const workerName = workerNameForApp(context.app.id, context.app.subdomain);
 	const publicUrl = appUrlForWorker(workerName);
 	const deploymentConfig = buildDeploymentConfig(prepared.configSource, workerName, storage);
 	const getRunner = overrides.getRunner ?? (() => {

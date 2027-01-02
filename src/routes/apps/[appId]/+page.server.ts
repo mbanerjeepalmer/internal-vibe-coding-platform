@@ -5,6 +5,7 @@ import {
 	getAppSkillOverrides,
 	getKitchenSkillIds,
 	renameApp,
+	setAppSubdomain,
 	setAppSandboxEnabled,
 	setAppSkillOverride
 } from '$lib/server/control-plane';
@@ -29,6 +30,19 @@ export const load: PageServerLoad = async ({ params, locals, platform, url }) =>
 };
 
 export const actions: Actions = {
+	setSubdomain: async ({ request, locals, platform, params }) => {
+		if (!locals.user) return fail(401, { message: 'Sign in first.' });
+		const db = platform?.env.DB;
+		if (!db) return fail(500, { message: 'Cloudflare D1 is required for the control plane.' });
+		const form = await request.formData();
+		try {
+			const subdomain = await setAppSubdomain(db, locals.user, params.appId, String(form.get('subdomain') ?? ''));
+			return { subdomainSaved: true, subdomain };
+		} catch (err) {
+			return fail(400, { message: err instanceof Error ? err.message : String(err) });
+		}
+	},
+
 	setSandboxEnabled: async ({ request, locals, platform, params }) => {
 		if (!locals.user) return fail(401, { message: 'Sign in first.' });
 		const db = platform?.env.DB;

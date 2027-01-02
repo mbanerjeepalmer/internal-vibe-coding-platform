@@ -76,6 +76,10 @@ function fixture() {
 		},
 		async getLease() {
 			return lease ? { ...lease } : null;
+		},
+		expireLease() {
+			assert.ok(lease, 'test lease must exist');
+			lease.leaseExpiresAt = new Date(Date.now() - 1000).toISOString();
 		}
 	};
 	return { store, records, states };
@@ -284,7 +288,7 @@ test('reconciliation cannot overwrite a concurrent success with a stale unknown 
 	let markStarted;
 	const started = new Promise((resolve) => { markStarted = resolve; });
 	const pending = createDeployment(input(store, {
-		leaseMs: 1,
+		leaseMs: 10_000,
 		heartbeatMs: 10_000,
 		execute: async () => {
 			markStarted();
@@ -294,7 +298,7 @@ test('reconciliation cannot overwrite a concurrent success with a stale unknown 
 		}
 	}));
 	await started;
-	await new Promise((resolve) => setTimeout(resolve, 5));
+	store.expireLease();
 	const record = records[0];
 	const originalSave = store.save;
 	store.save = async (candidate, guard) => {
@@ -321,10 +325,10 @@ test('reconciliation cannot overwrite a concurrent success with a stale unknown 
 test('cleanup retains an expired lock for explicit recovery', async () => {
 	const { store } = fixture();
 	const { record } = await createDeployment(input(store, {
-		leaseMs: 1,
+		leaseMs: 10_000,
 		heartbeatMs: 10_000,
 		execute: async () => {
-			await new Promise((resolve) => setTimeout(resolve, 5));
+			store.expireLease();
 			return { success: true, deployed: true, log: 'late', url: URL, revision: COMMIT };
 		}
 	}));

@@ -103,7 +103,7 @@ export interface SandboxProvider {
 	/** Tears the project's sandbox down entirely (the "hard delete this app" flow in docs/01_hardcoded_demo.md). */
 	destroySandbox(projectId: string): Promise<void>;
 	/** Runs `wrangler deploy` against whatever the agent has written in the project's working directory. */
-	deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>): Promise<DeployResult>;
+	deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>, workerName?: string): Promise<DeployResult>;
 	/**
 	 * Runs `wrangler delete` with a server-generated config containing the
 	 * platform-assigned Worker name. Repository config cannot select a target.
@@ -694,8 +694,8 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		await fs.writeFile(filePath, content);
 	}
 
-	async deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>): Promise<DeployResult> {
-		return this.runWrangler(projectId, creds, ['deploy'], storage, environment);
+	async deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>, workerName?: string): Promise<DeployResult> {
+		return this.runWrangler(projectId, creds, ['deploy'], storage, environment, workerName);
 	}
 
 	async undeployProject(projectId: string, creds: CloudflareCredentials, storage?: AppStorage): Promise<DeployResult> {
@@ -707,7 +707,8 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		creds: CloudflareCredentials,
 		args: string[],
 		storage?: AppStorage,
-		environment?: Record<string, string>
+		environment?: Record<string, string>,
+		workerName?: string
 	): Promise<DeployResult> {
 		await this.getOrCreateSandbox(projectId);
 		const cwd = this.cwds.get(projectId);
@@ -717,7 +718,7 @@ class LocalProcessSandboxProvider implements SandboxProvider {
 		const { promisify } = await import('node:util');
 		const run = promisify(execFile);
 		const fs = await import('node:fs/promises');
-		const expectedName = workerNameForApp(projectId);
+		const expectedName = workerName ?? workerNameForApp(projectId);
 
 		try {
 			const sourceConfig = await fs.readFile(`${cwd}/wrangler.jsonc`, 'utf8');
@@ -1149,8 +1150,8 @@ rm -rf ${staging} ${backup} ${archivePath}`;
 		}
 	}
 
-	async deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>): Promise<DeployResult> {
-		return this.runWrangler(projectId, creds, 'deploy', storage, environment);
+	async deployProject(projectId: string, creds: CloudflareCredentials, storage: AppStorage, environment?: Record<string, string>, workerName?: string): Promise<DeployResult> {
+		return this.runWrangler(projectId, creds, 'deploy', storage, environment, workerName);
 	}
 
 	async undeployProject(projectId: string, creds: CloudflareCredentials, storage?: AppStorage): Promise<DeployResult> {
@@ -1162,13 +1163,14 @@ rm -rf ${staging} ${backup} ${archivePath}`;
 		creds: CloudflareCredentials,
 		args: string,
 		storage?: AppStorage,
-		environment?: Record<string, string>
+		environment?: Record<string, string>,
+		workerName?: string
 	): Promise<DeployResult> {
 		await this.getOrCreateSandbox(projectId);
 		const daytonaSandbox = this.raw.get(projectId);
 		if (!daytonaSandbox) throw new Error(`no Daytona sandbox provisioned for project ${projectId}`);
 
-		const expectedName = workerNameForApp(projectId);
+		const expectedName = workerName ?? workerNameForApp(projectId);
 		const config = '.wrangler.vibe.jsonc';
 		try {
 			const source = await daytonaSandbox.fs.downloadFile(this.projectRelativePath('wrangler.jsonc'));

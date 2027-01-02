@@ -32,9 +32,9 @@ export const POST: RequestHandler = async (event) => {
 		}
 		command = `Deploy ${commit}`;
 		const app = await db
-			.prepare('SELECT id, kitchen_id AS kitchenId FROM apps WHERE id = ?')
+			.prepare('SELECT id, kitchen_id AS kitchenId, subdomain FROM apps WHERE id = ?')
 			.bind(appId)
-			.first<{ id: string; kitchenId: string }>();
+			.first<{ id: string; kitchenId: string; subdomain: string | null }>();
 		if (!app) throw new DeploymentError('App not found.', 404, 'NOT_FOUND');
 		kitchenId = app.kitchenId;
 		const repository = await getAppRepository(db, appId);
